@@ -1,0 +1,13 @@
+{
+  "name": "csoc-daily-log-platform",
+  "version": "1.0.0",
+  "description": "CSOC Security Daily Log Platform migrated from CSOC_-_Security_Daily_Log_2026.xlsm",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "import": "python3 scripts/import_excel.py"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

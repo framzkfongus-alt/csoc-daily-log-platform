@@ -1,0 +1,716 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CSOC Security Daily Log Platform — 2026</title>
+  <meta name="description" content="Central Security Operations Center (CSOC) tamper-evident daily log, live patrol tracker, incident queue, shift handover analytics, and VP/SDM audit governance." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- LEFT NAVIGATION RAIL -->
+    <aside class="sidebar" id="sidebar" aria-label="Primary Navigation">
+      <div class="sidebar-brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            <path d="M9 12l2 2 4-4"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-title">CSOC Daily Log</div>
+          <div class="brand-sub">2026 Operations Ledger</div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav">
+        <button class="nav-item active" data-view="ledger" id="nav-ledger">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><line x1="10" y1="9" x2="8" y2="9"/></svg>
+          <span>Daily Log</span>
+          <span class="nav-badge" id="badge-total-logs">24,522</span>
+        </button>
+
+        <button class="nav-item" data-view="patrols" id="nav-patrols">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          <span>Quick Patrols</span>
+          <span class="nav-badge nav-badge-live" id="badge-active-patrols" hidden>0</span>
+        </button>
+
+        <button class="nav-item" data-view="incidents" id="nav-incidents">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          <span>Incidents &amp; Alerts</span>
+          <span class="nav-badge nav-badge-alert" id="badge-incidents">44</span>
+        </button>
+
+        <button class="nav-item" data-view="analytics" id="nav-analytics">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+          <span>Analytics &amp; Handover</span>
+        </button>
+
+        <button class="nav-item" data-view="audit" id="nav-audit">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          <span>Audit &amp; Governance</span>
+          <span class="nav-badge nav-badge-warn" id="badge-warnings">415</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-section">
+        <div class="sidebar-label">On-Duty Operator</div>
+        <select id="active-operator-select" class="input-select sidebar-select" aria-label="Active CSOC Operator"></select>
+        <div class="shift-meta">
+          <span id="current-shift-label" class="shift-tag">Day Shift</span>
+          <span id="live-clock" class="mono-clock">00:00:00</span>
+        </div>
+      </div>
+
+      <div class="sidebar-section timer-box" id="timer-box">
+        <div class="timer-header">
+          <span class="sidebar-label">10-Min Session Timer</span>
+          <span class="mono-timer" id="session-timer-display">10:00</span>
+        </div>
+        <div class="timer-sub">Migrated from Excel Auto-Close macro</div>
+        <div class="timer-controls">
+          <button type="button" class="btn-xs" id="btn-timer-toggle">Start Break</button>
+          <button type="button" class="btn-xs btn-xs-ghost" id="btn-timer-reset">Reset</button>
+        </div>
+      </div>
+
+      <div class="sidebar-footer">
+        <button type="button" class="btn-theme-toggle" id="btn-theme-toggle" title="Toggle Day / Night Shift Theme">
+          <span id="theme-icon" aria-hidden="true">&#9790;</span>
+          <span id="theme-label">Night Shift Mode</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- MAIN CONTENT WORKSPACE -->
+    <div class="workspace">
+      <!-- ADMIN UNLOCKED BANNER (hidden until VP/SDM unlocks with AskKenny) -->
+      <div class="admin-banner" id="admin-banner" hidden>
+        <div class="admin-banner-left">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>
+          <span><strong>VP / SDM Admin Mode Active</strong> — Historical records unlocked by <span id="admin-actor-name">VP / SDM</span>. Every modification requires a logged audit reason.</span>
+        </div>
+        <button type="button" class="btn-admin-relock" id="btn-banner-relock">Save &amp; Re-Lock Log</button>
+      </div>
+
+      <!-- TOP OPERATIONS HEADER -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="mobile-menu-btn" id="btn-mobile-menu" aria-label="Toggle Menu">&#9776;</button>
+          <div>
+            <h1 class="page-title" id="page-title">Security Daily Log</h1>
+            <p class="page-subtitle" id="page-subtitle">CSOC 2026 Append-Only Operational Ledger &middot; Next OB: <span class="mono" id="next-ob-display">2026/CSOC/221149</span></p>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <div class="protection-pill" id="protection-pill" title="Committed rows are immutable. Operators can freely append new entries and supplemental notes.">
+            <span class="protection-dot"></span>
+            <span id="protection-pill-text">Protected (Append-Only)</span>
+          </div>
+          <button type="button" class="btn btn-secondary" id="btn-admin-unlock">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            <span id="btn-admin-unlock-label">VP / SDM Unlock</span>
+          </button>
+          <div class="export-group">
+            <button type="button" class="btn btn-ghost" id="btn-export-excel" title="Export filtered entries as Excel (.xls) with CSOC formatting">Export Excel</button>
+            <button type="button" class="btn btn-ghost" id="btn-export-csv" title="Export filtered entries as UTF-8 CSV">CSV</button>
+          </div>
+        </div>
+      </header>
+
+      <!-- ==================== VIEW 1: DAILY LOG LEDGER ==================== -->
+      <main class="view-panel active" id="view-ledger">
+        <!-- Fresh Volume Onboarding Banner (shown only when DB has 0 entries) -->
+        <section class="onboarding-banner" id="fresh-volume-banner" hidden>
+          <div>
+            <strong>Fresh Railway Volume Detected</strong>
+            <span>Database initialized with 0 historical rows. Unlock VP / SDM mode to import your <code>CSOC_-_Security_Daily_Log_2026.xlsm</code> workbook directly into persistent storage, or start logging new entries below.</span>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-goto-import">Import Excel Workbook (.xlsm)</button>
+        </section>
+
+        <!-- Quick Entry Composer -->
+        <section class="composer-card" id="composer-card" aria-label="New Daily Log Entry">
+          <div class="composer-header">
+            <div class="composer-title-row">
+              <h2>New Log Entry</h2>
+              <span class="mono ob-preview-tag" id="composer-ob-tag">2026/CSOC/221149</span>
+              <span class="composer-hint">Commits immediately and locks against alteration</span>
+            </div>
+            <button type="button" class="btn-text" id="btn-toggle-composer">Collapse</button>
+          </div>
+
+          <div class="composer-body" id="composer-body">
+            <!-- One-click Operational Templates -->
+            <div class="template-bar" id="template-bar" aria-label="Quick CSOC Templates">
+              <span class="template-label">Templates:</span>
+              <button type="button" class="chip-template" data-tpl="mi-msft-start">Mi MSFT Patrol Start</button>
+              <button type="button" class="chip-template" data-tpl="mi-msft-end">Mi MSFT Patrol Finish</button>
+              <button type="button" class="chip-template" data-tpl="plus-patrol-start">Plus CCTV Patrol Start</button>
+              <button type="button" class="chip-template" data-tpl="two-sla-start">Two SLA Check Start</button>
+              <button type="button" class="chip-template" data-tpl="gw-sla-start">GW SLA Check Start</button>
+              <button type="button" class="chip-template" data-tpl="idc-sys-start">IDC System Check</button>
+              <button type="button" class="chip-template" data-tpl="tower-b">Tower B Inspection</button>
+              <button type="button" class="chip-template" data-tpl="periodic">Periodic Guard Report</button>
+              <button type="button" class="chip-template" data-tpl="fire-link">Mi Fire Link Toggle</button>
+              <button type="button" class="chip-template chip-template-alert" data-tpl="incident">Incident / Fault (INC)</button>
+            </div>
+
+            <form id="entry-form" class="composer-form">
+              <div class="form-grid-top">
+                <div class="field">
+                  <label for="f-date">Date</label>
+                  <input type="date" id="f-date" class="input" required />
+                </div>
+                <div class="field">
+                  <label for="f-start">Time Started <button type="button" class="btn-inline-now" data-now="f-start">Now</button></label>
+                  <input type="time" id="f-start" class="input mono" />
+                </div>
+                <div class="field">
+                  <label for="f-end">Time Ended <button type="button" class="btn-inline-now" data-now="f-end">Now</button></label>
+                  <input type="time" id="f-end" class="input mono" />
+                </div>
+                <div class="field">
+                  <label for="f-site">Site</label>
+                  <select id="f-site" class="input-select">
+                    <option value="Auto">Auto-Detect from Description</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="f-category">Category</label>
+                  <select id="f-category" class="input-select">
+                    <option value="Auto">Auto-Classify</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="form-grid-main">
+                <div class="field field-desc">
+                  <label for="f-desc">Description <span class="req">*</span></label>
+                  <input type="text" id="f-desc" class="input" placeholder="e.g., Mi MSFT CCTV Live Patrol Started by 801495 Kenny" required autocomplete="off" />
+                </div>
+                <div class="field field-supp">
+                  <label for="f-supp">Supplemental (Optional)</label>
+                  <input type="text" id="f-supp" class="input" placeholder="e.g., Lik On Mr Man responded / R/N: ..." autocomplete="off" />
+                </div>
+              </div>
+
+              <div class="composer-footer">
+                <div class="composer-flags">
+                  <label class="toggle-pill toggle-retro">
+                    <input type="checkbox" id="f-retro" />
+                    <span>Retroactive Entry (補錄)</span>
+                  </label>
+                  <div class="retro-time-wrap" id="retro-time-wrap" hidden>
+                    <label for="f-retro-time">Actual Event Time:</label>
+                    <input type="time" id="f-retro-time" class="input input-sm mono" />
+                  </div>
+                  <label class="toggle-pill toggle-inc">
+                    <input type="checkbox" id="f-incident" />
+                    <span>Flag as Incident / Fault</span>
+                  </label>
+                </div>
+                <div class="composer-submit-group">
+                  <button type="button" class="btn btn-ghost" id="btn-clear-form">Clear</button>
+                  <button type="submit" class="btn btn-primary" id="btn-submit-entry">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"/></svg>
+                    Commit &amp; Lock Entry
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </section>
+
+        <!-- Active Patrols Ribbon (appears dynamically when patrols are running) -->
+        <section class="active-patrols-ribbon" id="active-patrols-ribbon" hidden>
+          <div class="ribbon-title">Active Patrols In Progress</div>
+          <div class="ribbon-items" id="ribbon-patrol-items"></div>
+        </section>
+
+        <!-- Search & Filter Toolbar -->
+        <section class="filter-bar" aria-label="Filter Daily Log">
+          <div class="filter-row-1">
+            <div class="search-wrap">
+              <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input type="search" id="filter-q" class="input search-input" placeholder="Search 24,522+ logs by OB No., description, INC ref, guard ID, or supplemental..." />
+            </div>
+
+            <div class="date-presets">
+              <button type="button" class="preset-btn active" data-preset="all">All 2026</button>
+              <button type="button" class="preset-btn" data-preset="latest">Latest Day</button>
+              <button type="button" class="preset-btn" data-preset="7d">Last 7 Days</button>
+              <button type="button" class="preset-btn" data-preset="month">Nov 2026</button>
+            </div>
+
+            <div class="date-inputs">
+              <input type="date" id="filter-date-from" class="input input-sm" title="From Date" />
+              <span class="date-sep">&ndash;</span>
+              <input type="date" id="filter-date-to" class="input input-sm" title="To Date" />
+            </div>
+          </div>
+
+          <div class="filter-row-2">
+            <div class="filter-selects">
+              <select id="filter-site" class="input-select input-sm">
+                <option value="all">All Sites</option>
+              </select>
+              <select id="filter-category" class="input-select input-sm">
+                <option value="all">All Categories</option>
+              </select>
+              <select id="filter-operator" class="input-select input-sm">
+                <option value="all">All Operators (Normalized)</option>
+              </select>
+              <select id="filter-sort" class="input-select input-sm">
+                <option value="newest">Newest First</option>
+                <option value="oldest">Oldest First (Excel Order)</option>
+              </select>
+            </div>
+
+            <div class="filter-chips">
+              <button type="button" class="chip-filter" id="chip-retro" data-flag="retro_only">Retroactive (補錄)</button>
+              <button type="button" class="chip-filter" id="chip-incidents" data-flag="incidents_only">Incidents / Faults</button>
+              <button type="button" class="chip-filter" id="chip-supp" data-flag="has_supplemental">Has Supplemental</button>
+              <button type="button" class="chip-filter" id="chip-warnings" data-flag="warnings_only">Data Warnings</button>
+              <button type="button" class="btn-text" id="btn-reset-filters">Reset</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Daily Log Ledger Table -->
+        <section class="table-card">
+          <div class="table-meta-bar">
+            <div id="table-count-label" class="table-count">Loading entries...</div>
+            <div class="table-legend">
+              <span class="legend-item"><span class="dot-retro"></span> 補錄 Retroactive</span>
+              <span class="legend-item"><span class="dot-incident"></span> Incident / Fault</span>
+              <span class="legend-item"><span class="dot-warn"></span> Excel Data Warning</span>
+            </div>
+          </div>
+
+          <div class="table-scroll">
+            <table class="ledger-table" id="ledger-table">
+              <thead>
+                <tr>
+                  <th style="width: 142px;">OB Number</th>
+                  <th style="width: 96px;">Date</th>
+                  <th style="width: 66px;">Start</th>
+                  <th style="width: 66px;">End</th>
+                  <th>Description &amp; Classification</th>
+                  <th style="width: 145px;">Record By</th>
+                  <th style="width: 185px;">Supplemental</th>
+                  <th style="width: 108px;" class="col-actions">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="ledger-tbody"></tbody>
+            </table>
+          </div>
+
+          <div class="pagination-bar">
+            <div class="pagination-info" id="pagination-info">Page 1 of 1</div>
+            <div class="pagination-controls">
+              <select id="page-size-select" class="input-select input-sm" aria-label="Rows per page">
+                <option value="25">25 / page</option>
+                <option value="50" selected>50 / page</option>
+                <option value="100">100 / page</option>
+              </select>
+              <button type="button" class="btn btn-sm btn-ghost" id="btn-prev-page">Previous</button>
+              <button type="button" class="btn btn-sm btn-ghost" id="btn-next-page">Next</button>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <!-- ==================== VIEW 2: QUICK PATROLS ==================== -->
+      <section class="view-panel" id="view-patrols">
+        <div class="panel-grid-2">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Active Patrols &amp; Checks</h2>
+                <p class="card-sub">One-click Finish automatically logs the official closing OB record with exact end time.</p>
+              </div>
+              <span class="pill-count" id="active-patrols-count">0 running</span>
+            </div>
+            <div id="active-patrols-list" class="patrol-active-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Custom Patrol / Check Launcher</h2>
+                <p class="card-sub">Start any ad-hoc patrol or system check under <strong id="patrol-operator-label"></strong></p>
+              </div>
+            </div>
+            <form id="custom-patrol-form" class="stack-form">
+              <div class="field">
+                <label for="cp-name">Patrol / Check Name</label>
+                <input type="text" id="cp-name" class="input" placeholder="e.g., Plus Slave Server CCTV Live Patrol" required />
+              </div>
+              <div class="form-row-2">
+                <div class="field">
+                  <label for="cp-site">Site</label>
+                  <select id="cp-site" class="input-select"></select>
+                </div>
+                <div class="field">
+                  <label for="cp-cat">Category</label>
+                  <select id="cp-cat" class="input-select">
+                    <option value="CCTV Live Patrol">CCTV Live Patrol</option>
+                    <option value="SLA CCTV Check">SLA CCTV Check</option>
+                    <option value="CCTV System Check">CCTV System Check</option>
+                    <option value="Slave Server Patrol">Slave Server Patrol</option>
+                  </select>
+                </div>
+              </div>
+              <button type="submit" class="btn btn-primary">Start Patrol &amp; Log OB Entry</button>
+            </form>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Standard CSOC Patrol &amp; SLA Check Roster</h2>
+              <p class="card-sub">Derived directly from 2026 CSOC operating procedures. Click Start to immediately commit a Started OB record.</p>
+            </div>
+          </div>
+          <div class="patrol-preset-grid" id="patrol-preset-grid"></div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 3: INCIDENTS & ALERTS ==================== -->
+      <section class="view-panel" id="view-incidents">
+        <div class="section-header-bar">
+          <div>
+            <h2>Incidents, Equipment Faults &amp; Fire Links</h2>
+            <p class="card-sub">ServiceNow INC tickets, CCTV NVR/camera faults, Bio-Star anomalies, Fire Link toggles, and power/voltage events.</p>
+          </div>
+          <button type="button" class="btn btn-primary" id="btn-new-incident">+ Log Incident / Fault</button>
+        </div>
+
+        <div class="incident-list" id="incident-list"></div>
+      </section>
+
+      <!-- ==================== VIEW 4: ANALYTICS & SHIFT HANDOVER ==================== -->
+      <section class="view-panel" id="view-analytics">
+        <div class="section-header-bar">
+          <div>
+            <h2>Operational Analytics &amp; Shift Handover</h2>
+            <p class="card-sub">Real-time log volume, 24-hour shift load, site coverage, retroactive (補錄) compliance, and shift handover brief.</p>
+          </div>
+          <div class="analytics-range-controls">
+            <select id="analytics-range" class="input-select input-sm">
+              <option value="all">Full Year 2026</option>
+              <option value="nov">November 2026</option>
+              <option value="q4">Q4 2026 (Oct–Dec)</option>
+              <option value="q3">Q3 2026 (Jul–Sep)</option>
+            </select>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-handover">Copy Handover Brief</button>
+          </div>
+        </div>
+
+        <div class="kpi-strip" id="analytics-kpis"></div>
+
+        <div class="panel-grid-2">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Daily Log Volume &amp; Retroactive (補錄)</h3>
+                <p class="card-sub">Last 30 active days in range</p>
+              </div>
+            </div>
+            <div class="chart-container" id="chart-daily"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>24-Hour Shift Activity Profile</h3>
+                <p class="card-sub">Night (00–08) &middot; Day (08–16) &middot; Swing (16–24)</p>
+              </div>
+            </div>
+            <div class="chart-container" id="chart-hourly"></div>
+          </div>
+        </div>
+
+        <div class="panel-grid-2">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Site Coverage Breakdown</h3>
+                <p class="card-sub">Entries logged per facility</p>
+              </div>
+            </div>
+            <div id="chart-sites" class="bar-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Shift Handover Summary</h3>
+                <p class="card-sub" id="handover-date-label">Latest active shift day</p>
+              </div>
+            </div>
+            <div id="handover-brief" class="handover-box"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>CSOC Operator Workload &amp; Real-Time Compliance</h3>
+              <p class="card-sub">All 71 raw Excel operator spellings automatically normalized to the 17-member CSOC roster.</p>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="ledger-table compact-table">
+              <thead>
+                <tr>
+                  <th>Operator</th>
+                  <th>Total Entries</th>
+                  <th>Retroactive (補錄)</th>
+                  <th>Real-Time Rate</th>
+                  <th>Incidents Logged</th>
+                </tr>
+              </thead>
+              <tbody id="analytics-operator-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 5: AUDIT & GOVERNANCE ==================== -->
+      <section class="view-panel" id="view-audit">
+        <div class="panel-grid-2">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Protection &amp; VBA Migration Policy</h2>
+                <p class="card-sub">Controls migrated from CSOC_-_Security_Daily_Log_2026.xlsm</p>
+              </div>
+            </div>
+            <ul class="governance-list">
+              <li>
+                <strong>Append-Only Row Locking</strong>
+                <span>Replaces VBA <code>ProtectDailyLogSheet</code>. Every committed log entry is immediately locked server-side (`is_locked = 1`). Operators can append new entries and supplemental notes without unlocking.</span>
+              </li>
+              <li>
+                <strong>VP / SDM Password Unlock</strong>
+                <span>Replaces VBA <code>UnprotectWorkbook</code>. Historical edits and deletions return HTTP 403 unless authorized via the VP/SDM password (`AskKenny`) with a mandatory audit reason.</span>
+              </li>
+              <li>
+                <strong>Multi-User Concurrency + 10-Min Timer</strong>
+                <span>Eliminates Excel network file-locking on <code>H:\facility_magt\Security Team\CSOC\</code> while retaining the 10-minute session/break countdown timer from <code>TakeABreakAndTimer</code>.</span>
+              </li>
+            </ul>
+            <div class="governance-actions">
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-change-pwd">Change VP / SDM Password</button>
+            </div>
+            <div class="import-box" id="import-xlsm-box">
+              <div class="import-box-head">
+                <strong>Import CSOC Excel Workbook (.xlsm)</strong>
+                <span class="tag tag-site">VP / SDM Protected</span>
+              </div>
+              <p class="card-sub">Upload <code>CSOC_-_Security_Daily_Log_2026.xlsm</code> to populate or refresh the persistent SQLite database without committing sensitive logs to Git.</p>
+              <div class="import-controls">
+                <input type="file" id="xlsm-file-input" class="input input-sm" accept=".xlsm,.xlsx" />
+                <button type="button" class="btn btn-primary btn-sm" id="btn-import-xlsm">Upload &amp; Import</button>
+              </div>
+              <div class="import-status" id="import-xlsm-status" hidden></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Excel Data Quality Anomalies</h2>
+                <p class="card-sub"><span id="anomaly-total-label">415</span> historical issues auto-detected during 2026 migration</p>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-view-anomalies-in-ledger">Filter in Ledger</button>
+            </div>
+            <div class="anomaly-list" id="anomaly-list"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Immutable Audit Trail</h2>
+              <p class="card-sub">Every creation, patrol event, supplemental update, VP/SDM unlock, failed password attempt, and historical edit.</p>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="ledger-table compact-table">
+              <thead>
+                <tr>
+                  <th style="width: 165px;">Timestamp (UTC)</th>
+                  <th style="width: 155px;">Action</th>
+                  <th style="width: 170px;">Actor</th>
+                  <th style="width: 140px;">OB Number</th>
+                  <th>Reason / Details</th>
+                </tr>
+              </thead>
+              <tbody id="audit-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: VP / SDM UNLOCK ==================== -->
+  <div class="modal-backdrop" id="modal-unlock" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-unlock-title">
+      <div class="modal-header">
+        <h3 id="modal-unlock-title">VP / SDM Workbook Unlock</h3>
+        <button type="button" class="modal-close" data-close="modal-unlock">&times;</button>
+      </div>
+      <form id="form-unlock">
+        <div class="modal-body">
+          <p class="modal-desc">Historical log entries are locked against tampering. Enter the VP / SDM protection password to enable authorized editing (30-minute audited session).</p>
+          <div class="field">
+            <label for="unlock-password">Protection Password</label>
+            <input type="password" id="unlock-password" class="input" placeholder="Enter VP / SDM password" required autocomplete="current-password" />
+          </div>
+          <div class="form-error" id="unlock-error" hidden></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close="modal-unlock">Cancel</button>
+          <button type="submit" class="btn btn-primary">Verify &amp; Unlock</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: ADD SUPPLEMENTAL NOTE ==================== -->
+  <div class="modal-backdrop" id="modal-supplemental" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-supp-title">
+      <div class="modal-header">
+        <h3 id="modal-supp-title">Append Supplemental Note</h3>
+        <button type="button" class="modal-close" data-close="modal-supplemental">&times;</button>
+      </div>
+      <form id="form-supplemental">
+        <input type="hidden" id="supp-entry-id" />
+        <div class="modal-body">
+          <div class="modal-context-box" id="supp-context"></div>
+          <div class="field">
+            <label for="supp-note-input">Follow-up / Response Note</label>
+            <textarea id="supp-note-input" class="input textarea" rows="3" placeholder="e.g., Lik On Mr Man responded / E&M notified / Issue resolved" required></textarea>
+          </div>
+          <p class="modal-hint">Supplemental notes are timestamped and appended without altering the original locked record.</p>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close="modal-supplemental">Cancel</button>
+          <button type="submit" class="btn btn-primary">Append Note</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: VP / SDM EDIT ENTRY ==================== -->
+  <div class="modal-backdrop" id="modal-edit" hidden>
+    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="modal-edit-title">
+      <div class="modal-header">
+        <h3 id="modal-edit-title">Edit Committed Entry (VP / SDM Admin)</h3>
+        <button type="button" class="modal-close" data-close="modal-edit">&times;</button>
+      </div>
+      <form id="form-edit">
+        <input type="hidden" id="edit-id" />
+        <div class="modal-body">
+          <div class="form-row-3">
+            <div class="field">
+              <label for="edit-ob">OB Number</label>
+              <input type="text" id="edit-ob" class="input mono" required />
+            </div>
+            <div class="field">
+              <label for="edit-date">Date</label>
+              <input type="date" id="edit-date" class="input" required />
+            </div>
+            <div class="field">
+              <label for="edit-operator">Record By</label>
+              <select id="edit-operator" class="input-select"></select>
+            </div>
+          </div>
+          <div class="form-row-3">
+            <div class="field">
+              <label for="edit-start">Time Started</label>
+              <input type="time" id="edit-start" class="input mono" />
+            </div>
+            <div class="field">
+              <label for="edit-end">Time Ended</label>
+              <input type="time" id="edit-end" class="input mono" />
+            </div>
+            <div class="field">
+              <label for="edit-site">Site</label>
+              <select id="edit-site" class="input-select"></select>
+            </div>
+          </div>
+          <div class="field">
+            <label for="edit-desc">Description</label>
+            <textarea id="edit-desc" class="input textarea" rows="2" required></textarea>
+          </div>
+          <div class="field">
+            <label for="edit-supp">Supplemental</label>
+            <textarea id="edit-supp" class="input textarea" rows="2"></textarea>
+          </div>
+          <div class="edit-flags-row">
+            <label class="toggle-pill toggle-retro"><input type="checkbox" id="edit-retro" /><span>Retroactive (補錄)</span></label>
+            <label class="toggle-pill toggle-inc"><input type="checkbox" id="edit-incident" /><span>Incident / Fault</span></label>
+            <label class="toggle-pill" id="edit-clear-warn-wrap" hidden><input type="checkbox" id="edit-clear-warning" checked /><span>Mark Excel Data Warning Resolved</span></label>
+          </div>
+          <div class="field">
+            <label for="edit-reason">Mandatory Audit Reason for Modification <span class="req">*</span></label>
+            <input type="text" id="edit-reason" class="input" placeholder="e.g., Corrected Excel date typo from 1900-01-21 to 2026-01-21" required />
+          </div>
+          <div class="form-error" id="edit-error" hidden></div>
+        </div>
+        <div class="modal-footer modal-footer-between">
+          <button type="button" class="btn btn-danger-outline" id="btn-delete-entry">Delete Entry</button>
+          <div class="modal-footer-right">
+            <button type="button" class="btn btn-ghost" data-close="modal-edit">Cancel</button>
+            <button type="submit" class="btn btn-primary">Save Audited Changes</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: CHANGE PASSWORD ==================== -->
+  <div class="modal-backdrop" id="modal-change-pwd" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-pwd-title">
+      <div class="modal-header">
+        <h3 id="modal-pwd-title">Change VP / SDM Protection Password</h3>
+        <button type="button" class="modal-close" data-close="modal-change-pwd">&times;</button>
+      </div>
+      <form id="form-change-pwd">
+        <div class="modal-body">
+          <div class="field">
+            <label for="pwd-current">Current Password</label>
+            <input type="password" id="pwd-current" class="input" required />
+          </div>
+          <div class="field">
+            <label for="pwd-new">New Password</label>
+            <input type="password" id="pwd-new" class="input" minlength="4" required />
+          </div>
+          <div class="form-error" id="pwd-error" hidden></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close="modal-change-pwd">Cancel</button>
+          <button type="submit" class="btn btn-primary">Update Password</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- TOAST NOTIFICATIONS -->
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
