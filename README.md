@@ -1,0 +1,1 @@
+# csoc-daily-log-platform
