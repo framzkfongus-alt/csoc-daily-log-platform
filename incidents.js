@@ -64,16 +64,9 @@ function inGroup(values, value) {
   return values.some(item => same(item, value));
 }
 
-function caseNumber(id) {
-  return 'CASE-' + String(id).padStart(6, '0');
-}
-
-function present(row) {
-  if (!row) return null;
-  const { source_json, ...item } = row;
-  const days = age(item.date);
-  return { ...item, case_number: caseNumber(item.id), age_days: days,
-    overdue: inGroup(OVERDUE, item.status) && days !== null && days >= 7 };
+function normalizeInc(value) {
+  const key = typeof value === 'string' ? value.trim().toUpperCase() : '';
+  return /^INC\d{6,10}$/.test(key) ? key : null;
 }
 
 function newValues(source) {
@@ -187,7 +180,7 @@ function compareWorkbookReports(rows, caches) {
 }
 
 function createIncidentRoutes(filename, dependencies) {
-  const { dailyDb, sendJson, readBody, readRawBody, getAdminSession } = dependencies;
+  const { dailyDb, applyDailyIncidentOperation, sendJson, readBody, readRawBody, getAdminSession } = dependencies;
   const db = new DatabaseSync(filename);
   db.exec(`
     PRAGMA journal_mode = WAL;
@@ -220,12 +213,34 @@ function createIncidentRoutes(filename, dependencies) {
       snapshot_json TEXT NOT NULL,
       UNIQUE(case_id, entry_id, ob_number, entry_created_at)
     );
+    CREATE TABLE IF NOT EXISTS incident_numbers (
+      number TEXT PRIMARY KEY, case_id INTEGER NOT NULL REFERENCES incidents(id),
+      is_primary INTEGER NOT NULL CHECK (is_primary IN (0, 1))
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS incident_primary_number ON incident_numbers(case_id) WHERE is_primary = 1;
+    CREATE TABLE IF NOT EXISTS incident_operations (
+      id TEXT PRIMARY KEY, case_id INTEGER NOT NULL REFERENCES incidents(id),
+      kind TEXT NOT NULL, new_inc TEXT NOT NULL, actor TEXT NOT NULL,
+      reason TEXT, payload_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', error TEXT
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS incident_pending_case ON incident_operations(case_id) WHERE status = 'pending';
+    CREATE UNIQUE INDEX IF NOT EXISTS incident_pending_number ON incident_operations(new_inc) WHERE status = 'pending';
   `);
+  if (!db.prepare('PRAGMA table_info(incident_ob_links)').all().some(column => column.name === 'automatic')) {
+    db.exec('ALTER TABLE incident_ob_links ADD COLUMN automatic INTEGER NOT NULL DEFAULT 0');
+  }
   const insert = db.prepare(`INSERT INTO incidents(${stored.join(', ')})
     VALUES (${stored.map(() => '?').join(', ')})`);
   const findCase = db.prepare('SELECT * FROM incidents WHERE id = ?');
-  const findInc = db.prepare('SELECT id, inc, status, site, case_summary FROM incidents WHERE upper(trim(inc)) = ? ORDER BY id');
-  const findPrb = db.prepare('SELECT id, prb, status, site, case_summary FROM incidents WHERE upper(trim(prb)) = ? ORDER BY id');
+  const findNumber = db.prepare('SELECT * FROM incident_numbers WHERE number = ?');
+  const primaryNumber = db.prepare('SELECT number FROM incident_numbers WHERE case_id = ? AND is_primary = 1');
+  const pending = db.prepare("SELECT * FROM incident_operations WHERE case_id = ? AND status = 'pending'");
+  const reserved = db.prepare("SELECT case_id FROM incident_operations WHERE new_inc = ? AND status = 'pending'");
+  const addPrimary = db.prepare('INSERT OR IGNORE INTO incident_numbers VALUES (?, ?, 1)');
+  const incidentLinks = db.prepare('SELECT * FROM incident_ob_links WHERE case_id = ?');
+  const obColumns = 'id, ob_number, log_date, time_started, description, recorded_by, incident_ref, created_at';
+  const findInc = db.prepare('SELECT * FROM incidents WHERE upper(trim(inc)) = ? ORDER BY id');
+  const findPrb = db.prepare('SELECT id, inc, prb, status, site, case_summary, source_row FROM incidents WHERE upper(trim(prb)) = ? ORDER BY id');
   const findBatch = db.prepare('SELECT filename, row_count, imported_at FROM incident_imports WHERE digest = ?');
   const log = db.prepare(`INSERT INTO incident_changes
     (case_id, at, actor, action, reason, before_json, after_json) VALUES (?, ?, ?, ?, ?, ?, ?)`);
@@ -238,9 +253,9 @@ function createIncidentRoutes(filename, dependencies) {
     return operator.display_name;
   }
 
-  function admin(req) {
+  function admin(req, message = 'Unlock VP / SDM mode to import the Incident Report.') {
     const session = getAdminSession(req);
-    if (!session) fail(403, 'Unlock VP / SDM mode to import the Incident Report.', { code: 'PROTECTED_LOCKED' });
+    if (!session) fail(403, message, { code: 'PROTECTED_LOCKED' });
     return session;
   }
 
@@ -262,12 +277,124 @@ function createIncidentRoutes(filename, dependencies) {
     return row;
   }
 
+  function present(row) {
+    if (!row) return null;
+    const { id, source_json, ...item } = row;
+    const primary = primaryNumber.get(id)?.number;
+    const normalized = normalizeInc(item.inc);
+    const days = age(item.date);
+    return { ...item, inc: primary || item.inc, key: primary || 'history/' + id,
+      historical: !primary, number_exception: !primary && !normalized, age_days: days,
+      overdue: inGroup(OVERDUE, item.status) && days !== null && days >= 7 };
+  }
+
+  function registerHistoricalNumbers(rows) {
+    // For each number only the latest source row wins, and existing identities take precedence on imports.
+    const calendar = value => dateOnly(value) ? value : '';
+    rows.sort((a, b) => calendar(b.last_update).localeCompare(calendar(a.last_update))
+      || calendar(b.date).localeCompare(calendar(a.date)) || (b.time || '').localeCompare(a.time || '')
+      || (b.source_row || 0) - (a.source_row || 0) || b.id - a.id);
+    for (const row of rows) {
+      const number = normalizeInc(row.inc);
+      if (number && !findNumber.get(number) && !reserved.get(number)) {
+        addPrimary.run(number, row.id);
+      }
+    }
+  }
+
   function add(values, timestamp, row = null, digest = null, original = null) {
     return Number(insert.run(...KEYS.map(key => values[key]), row, digest, original, timestamp, timestamp).lastInsertRowid);
   }
 
   function audit(id, who, action, reason, before, after, time = new Date().toISOString()) {
     log.run(id, time, who, action, reason || null, before ? JSON.stringify(before) : null, after ? JSON.stringify(after) : null);
+  }
+
+  function assertAvailable(number, id) {
+    const owner = findNumber.get(number) || reserved.get(number);
+    if (owner && owner.case_id !== id) {
+      const original = existing(owner.case_id);
+      const primary = primaryNumber.get(owner.case_id);
+      const matches = primary ? [present(original)] : [];
+      fail(409, 'This INC number is already registered or reserved for a correction.', { code: 'DUPLICATE_INC', matches });
+    }
+  }
+
+  function queueOperation(caseId, kind, number, who, reason, payload) {
+    db.prepare(`INSERT INTO incident_operations (id, case_id, kind, new_inc, actor, reason, payload_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`).run(randomUUID(), caseId, kind, number, who, reason || null, JSON.stringify(payload));
+  }
+
+  function processOperation(caseId) {
+    return transaction(() => {
+      const operation = pending.get(caseId);
+      if (!operation) return;
+      const row = existing(caseId);
+      let entries;
+      try {
+        entries = applyDailyIncidentOperation(operation);
+      } catch (error) {
+        if (error.status !== 409) throw error;
+        db.prepare("UPDATE incident_operations SET status = 'failed', error = ? WHERE id = ?").run(error.message, operation.id);
+        registerHistoricalNumbers(findInc.all(operation.new_inc));
+        return error.message;
+      }
+      if (operation.kind === 'CREATE') {
+        const entry = entries[0];
+        db.prepare(`INSERT INTO incident_ob_links
+          (case_id, entry_id, ob_number, entry_created_at, snapshot_json, automatic) VALUES (?, ?, ?, ?, ?, 1)`)
+          .run(caseId, entry.id, entry.ob_number, entry.created_at, JSON.stringify(entry));
+        audit(caseId, operation.actor, 'LINK_OB', entry.ob_number, null, entry);
+      } else {
+        db.prepare('UPDATE incident_numbers SET is_primary = 0 WHERE case_id = ?').run(caseId);
+        db.prepare(`INSERT INTO incident_numbers VALUES (?, ?, 1)
+          ON CONFLICT(number) DO UPDATE SET is_primary = 1`).run(operation.new_inc, caseId);
+        db.prepare('UPDATE incidents SET inc = ?, updated_at = ?, revision = revision + 1 WHERE id = ?')
+          .run(operation.new_inc, new Date().toISOString(), caseId);
+        const updateLink = db.prepare(`UPDATE incident_ob_links SET snapshot_json = ?
+          WHERE case_id = ? AND entry_id = ? AND entry_created_at = ? AND ob_number = ?`);
+        for (const { previous_ob_number, ...entry } of entries) {
+          updateLink.run(JSON.stringify(entry), caseId, entry.id, entry.created_at, previous_ob_number);
+        }
+        audit(caseId, operation.actor, 'INC_CORRECTED', operation.reason,
+          { inc: row.inc }, { inc: operation.new_inc, ob_numbers: entries.map(entry => entry.ob_number) });
+      }
+      db.prepare("UPDATE incident_operations SET status = 'complete' WHERE id = ?").run(operation.id);
+    });
+  }
+
+  function tryOperation(caseId) {
+    try {
+      return processOperation(caseId);
+    } catch (error) {
+      console.error('[Incident synchronization pending]', caseId, error.code || error.name);
+      return null;
+    }
+  }
+
+  function resumeOperations() {
+    const jobs = db.prepare("SELECT case_id FROM incident_operations WHERE status = 'pending' ORDER BY rowid LIMIT 25").all();
+    for (const job of jobs) tryOperation(job.case_id);
+  }
+
+  function assertIdle(id) {
+    if (pending.get(id)) fail(409, 'This incident is syncing with the Daily Log. Refresh the record before making changes.');
+  }
+
+  function relatedLinks(id) {
+    const check = db.prepare(`SELECT i.inc FROM incident_ob_links AS l JOIN incidents AS i ON i.id = l.case_id
+      WHERE entry_id = ? AND entry_created_at = ? AND case_id <> ?`);
+    const live = dailyDb().prepare(`SELECT id FROM log_entries WHERE id = ? AND created_at = ?
+      AND (ob_number = ? OR incident_registry_case_id = ?)`);
+    const links = incidentLinks.all(id);
+    for (const link of links) {
+      if (!live.get(link.entry_id, link.entry_created_at, link.ob_number, id)) continue;
+      const others = check.all(link.entry_id, link.entry_created_at, id);
+      if (others.some(other => findNumber.get(normalizeInc(other.inc))?.case_id !== id)) {
+        fail(409, `OB ${link.ob_number} is also linked to another incident. Review its links before correcting the number.`);
+      }
+    }
+    return links;
   }
 
   function validate(body, previous) {
@@ -301,12 +428,12 @@ function createIncidentRoutes(filename, dependencies) {
     } else if (inGroup(CLOSED, next.status) && !inGroup(CLOSED, previous?.status) && !next.close_date) {
       next.close_date = today();
     }
-    if (next.inc && !same(previous?.inc?.trim(), next.inc.trim())) {
-      const matches = findInc.all(next.inc.trim().toUpperCase()).filter(row => row.id !== previous?.id);
-      if (matches.length && !reason) {
-        fail(409, 'This INC already has a case. Open an existing match or provide a reason to keep cases separate.',
-          { code: 'DUPLICATE_INC', matches: matches.map(present) });
-      }
+    if (previous) {
+      if (!same(next.inc?.trim(), previous.inc?.trim())) fail(400, 'Use the VP / SDM correction action to change the INC number.');
+      next.inc = previous.inc;
+    } else {
+      next.inc = normalizeInc(next.inc);
+      if (!next.inc) fail(400, 'Enter an INC number with 6 to 10 digits after INC.');
     }
     if (!previous || KEYS.some(key => previous[key] !== next[key])) {
       if (next.last_update === previous?.last_update || !next.last_update) next.last_update = today();
@@ -315,14 +442,15 @@ function createIncidentRoutes(filename, dependencies) {
   }
 
   function list(params) {
-    const sql = [];
+    const primary = 'EXISTS (SELECT 1 FROM incident_numbers n WHERE n.case_id = i.id AND n.is_primary = 1)';
+    const sql = [params.get('history') === '1' ? 'NOT ' + primary : primary];
     const args = [];
     const q = params.get('q')?.trim();
     if (q) {
       const pattern = '%' + q.replace(/[\\%_]/g, '\\$&') + '%';
-      const matchedId = /^CASE-(\d+)$/i.exec(q)?.[1];
-      sql.push('(' + KEYS.map(key => `${key} LIKE ? ESCAPE '\\'`).join(' OR ') + ' OR id = ?)');
-      args.push(...KEYS.map(() => pattern), Number(matchedId || 0));
+      sql.push('(' + KEYS.map(key => `i.${key} LIKE ? ESCAPE '\\'`).join(' OR ')
+        + " OR EXISTS (SELECT 1 FROM incident_numbers n WHERE n.case_id = i.id AND n.number LIKE ? ESCAPE '\\'))");
+      args.push(...KEYS.map(() => pattern), pattern);
     }
     for (const key of ['site', 'type', 'department', 'level', 'status', 'ir', 'follow_up', 'quotation']) {
       if (params.get(key)) {
@@ -340,13 +468,12 @@ function createIncidentRoutes(filename, dependencies) {
       args.push(today(), overdue);
     }
     const where = sql.length ? ' WHERE ' + sql.join(' AND ') : '';
-    const total = db.prepare('SELECT COUNT(*) AS n FROM incidents' + where).get(...args).n;
+    const total = db.prepare('SELECT COUNT(*) AS n FROM incidents i' + where).get(...args).n;
     const pageSize = 30;
     const pages = Math.max(1, Math.ceil(total / pageSize));
     const page = Math.min(pages, Math.max(1, Math.floor(Number(params.get('page'))) || 1));
     const order = params.get('sort') === 'oldest' ? 'ASC' : 'DESC';
-    const rows = db.prepare(`SELECT id, ${columns}, source_row, revision,
-      (SELECT COUNT(*) FROM incidents duplicates WHERE upper(trim(duplicates.inc)) = upper(trim(i.inc))) AS matches
+    const rows = db.prepare(`SELECT id, ${columns}, source_row, revision
       FROM incidents i${where} ORDER BY date ${order}, id ${order} LIMIT ? OFFSET ?`)
       .all(...args, pageSize, (page - 1) * pageSize);
     return { rows: rows.map(present), total, page, pages };
@@ -359,11 +486,17 @@ function createIncidentRoutes(filename, dependencies) {
       const { before_json, after_json, ...properties } = change;
       return { ...properties, before: JSON.parse(before_json), after: JSON.parse(after_json) };
     });
-    const links = db.prepare(`SELECT id, snapshot_json FROM incident_ob_links WHERE case_id = ?
+    const links = db.prepare(`SELECT id, snapshot_json, automatic FROM incident_ob_links WHERE case_id = ?
       ORDER BY json_extract(snapshot_json, '$.log_date'), json_extract(snapshot_json, '$.time_started'), id`).all(id);
     const source = row.source_batch && findBatch.get(row.source_batch);
+    const aliases = db.prepare('SELECT number FROM incident_numbers WHERE case_id = ? AND is_primary = 0 ORDER BY number').all(id);
+    const legacy = db.prepare(`SELECT i.* FROM incidents i JOIN incident_numbers n ON n.number = upper(trim(i.inc))
+      WHERE n.case_id = ? AND i.id <> ? ORDER BY i.date DESC, i.id DESC`).all(id, id);
+    const last = db.prepare('SELECT status, kind, error FROM incident_operations WHERE case_id = ? ORDER BY rowid DESC LIMIT 1').get(id);
     return { incident: present(row), source: source ? { ...source, ...JSON.parse(row.source_json) } : null,
-      history, links: links.map(link => ({ id: link.id, entry: JSON.parse(link.snapshot_json) })) };
+      aliases: aliases.map(item => item.number), legacy: legacy.map(present), history,
+      sync: last ? { state: last.status, kind: last.kind, error: last.error } : null,
+      links: links.map(link => ({ id: link.id, automatic: Boolean(link.automatic), entry: JSON.parse(link.snapshot_json) })) };
   }
 
   async function preview(req) {
@@ -397,8 +530,9 @@ function createIncidentRoutes(filename, dependencies) {
       const key = values.inc?.trim().toUpperCase();
       const issues = [];
       if (!key) issues.push('Blank INC');
+      else if (!normalizeInc(key)) issues.push('Nonstandard INC');
       if (counts.get(key) > 1) issues.push('Repeated INC in workbook');
-      if (key && findInc.get(key)) issues.push('INC already recorded on platform');
+      if (key && (findNumber.get(key) || reserved.get(key) || findInc.get(key))) issues.push('INC already recorded on platform');
       for (const name of ['site', 'type', 'level', 'status', 'department', 'ir', 'follow_up', 'quotation']) {
         if (values[name] && !inGroup(OPTIONS[name], values[name])) issues.push('Unlisted ' + name);
       }
@@ -436,14 +570,46 @@ function createIncidentRoutes(filename, dependencies) {
       if (prior) return { already_imported: true, ...prior };
       const timestamp = new Date().toISOString();
       db.prepare('INSERT INTO incident_imports VALUES (?, ?, ?, ?, ?)').run(digest, filename, timestamp, session.actor, rows.length);
+      const imported = [];
       for (const row of rows) {
         const values = newValues(row.values);
         const id = add(values, timestamp, row.row, digest, JSON.stringify({ original: row.raw, notes: row.notes }));
         audit(id, session.actor, 'IMPORT', `All_Site row ${row.row}`, null, values, timestamp);
+        imported.push({ id, source_row: row.row, ...values });
       }
+      registerHistoricalNumbers(imported);
       return { row_count: rows.length, filename, imported_at: timestamp };
     });
   }
+
+  function startCorrection(req, body, id) {
+    const session = admin(req, 'Unlock VP / SDM mode to correct an INC number.');
+    const number = normalizeInc(body.inc);
+    const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+    if (!number) fail(400, 'Enter an INC number with 6 to 10 digits after INC.');
+    if (!reason || reason.length > 2000) fail(400, 'Enter a correction reason of up to 2,000 characters.');
+    transaction(() => {
+      const row = existing(id);
+      const primary = primaryNumber.get(id)?.number;
+      if (primary === number) return;
+      const current = pending.get(id);
+      if (current?.kind === 'CORRECT' && current.new_inc === number) return;
+      assertIdle(id);
+      if (!primary && normalizeInc(row.inc)) fail(409, 'Historical duplicates are read-only. Open the active incident to correct its number.');
+      if (body.revision !== row.revision) fail(409, 'This incident changed. Open the latest record before correcting its number.');
+      assertAvailable(number, id);
+      const links = relatedLinks(id);
+      const aliases = db.prepare('SELECT number FROM incident_numbers WHERE case_id = ?').all(id);
+      const allowedRefs = [...new Set([row.inc?.trim().toUpperCase(), ...aliases.map(item => item.number)].filter(Boolean))];
+      queueOperation(id, 'CORRECT', number, `${session.actor} (VP/SDM Admin)`, reason, { links, allowed_refs: allowedRefs });
+    });
+    const error = tryOperation(id);
+    if (error) fail(409, error);
+  }
+
+  transaction(() => registerHistoricalNumbers(db.prepare('SELECT id, inc, last_update, date, time, source_row FROM incidents').all()));
+  resumeOperations();
+  setInterval(resumeOperations, 5000).unref();
 
   return async function handle(req, res, url) {
     const base = '/api/incidents';
@@ -460,7 +626,7 @@ function createIncidentRoutes(filename, dependencies) {
           for (const { value } of legacy) if (!inGroup(options[key], value)) options[key].push(value);
         }
         return respond({ fields: FIELDS, options, new_options: OPTIONS, today: today(),
-          total: db.prepare('SELECT COUNT(*) AS n FROM incidents').get().n });
+          total: db.prepare('SELECT COUNT(*) AS n FROM incident_numbers WHERE is_primary = 1').get().n });
       }
       if (method === 'GET' && route === '/report') {
         const year = url.searchParams.get('year') || today().slice(0, 4);
@@ -473,7 +639,9 @@ function createIncidentRoutes(filename, dependencies) {
         const refs = [...new Set(body.references.trim().toUpperCase().split(/[\s,;]+/).filter(Boolean))];
         if (!refs.length || refs.length > 500 || refs.some(ref => ref.length > 100)) fail(400, 'Enter between 1 and 500 references.');
         return respond({ results: refs.map(ref => {
-          const rows = new Map([...findInc.all(ref), ...findPrb.all(ref)].map(row => [row.id, present(row)]));
+          const owner = findNumber.get(ref);
+          const primary = owner ? [existing(owner.case_id)] : [];
+          const rows = new Map([...primary, ...findInc.all(ref), ...findPrb.all(ref)].map(row => [row.id, present(row)]));
           return { reference: ref, cases: [...rows.values()] };
         }) });
       }
@@ -483,26 +651,39 @@ function createIncidentRoutes(filename, dependencies) {
       if (method === 'POST' && route === '') {
         const body = await readBody(req);
         const who = actor(body);
+        const { next, reason } = validate(body, null);
         const id = transaction(() => {
-          const { next, reason } = validate(body, null);
+          assertAvailable(next.inc, null);
           const timestamp = new Date().toISOString();
           const id = add(next, timestamp);
+          addPrimary.run(next.inc, id);
           audit(id, who, 'CREATE', reason, null, next, timestamp);
+          queueOperation(id, 'CREATE', next.inc, who, reason, next);
           return id;
         });
-        return respond(details(id), 201);
+        tryOperation(id);
+        const data = details(id);
+        return respond(data, data.sync.state === 'complete' ? 201 : 202);
       }
 
-      const match = /^\/(\d+)(?:\/(ob-suggestions|ob-links)(?:\/(\d+))?)?$/.exec(route);
+      const match = /^\/(INC\d{6,10}|history\/\d+)(?:\/(ob-suggestions|ob-links|number)(?:\/(\d+))?)?$/i.exec(route);
       if (!match) fail(404, 'Incident endpoint not found.');
-      const id = Number(match[1]);
-      const subroute = match[2];
-      const row = existing(id);
+      const isHistory = match[1].toLowerCase().startsWith('history/');
+      const id = isHistory ? Number(match[1].slice(8)) : findNumber.get(match[1].toUpperCase())?.case_id;
+      if (!id) fail(404, 'No incident found for this INC number.');
+      const subroute = match[2]?.toLowerCase();
       if (method === 'GET' && !subroute) return respond(details(id));
+      if (method === 'POST' && subroute === 'number' && !match[3]) {
+        startCorrection(req, await readBody(req), id);
+        const data = details(id);
+        return respond(data, data.sync?.state === 'pending' ? 202 : 200);
+      }
+      if (isHistory || !primaryNumber.get(id)) fail(403, 'Historical records are read-only.');
       if (method === 'PUT' && !subroute) {
         const body = await readBody(req);
         const who = actor(body);
         transaction(() => {
+          assertIdle(id);
           const fresh = existing(id);
           if (body.revision !== fresh.revision) fail(409, 'This case changed during editing. Open the latest record before saving.');
           const { next, reason } = validate(body, fresh);
@@ -517,13 +698,13 @@ function createIncidentRoutes(filename, dependencies) {
         });
         return respond(details(id));
       }
-      const obColumns = 'id, ob_number, log_date, time_started, description, recorded_by, incident_ref, created_at';
       if (method === 'GET' && subroute === 'ob-suggestions') {
         const ob = url.searchParams.get('ob')?.trim();
+        const keys = db.prepare('SELECT number FROM incident_numbers WHERE case_id = ?').all(id).map(item => item.number);
         const entries = ob
           ? dailyDb().prepare(`SELECT ${obColumns} FROM log_entries WHERE ob_number = ? COLLATE NOCASE ORDER BY id DESC LIMIT 100`).all(ob)
-          : row.inc ? dailyDb().prepare(`SELECT ${obColumns} FROM log_entries WHERE incident_ref = ? COLLATE NOCASE ORDER BY id DESC LIMIT 100`)
-            .all(row.inc.trim()) : [];
+          : dailyDb().prepare(`SELECT ${obColumns} FROM log_entries WHERE upper(trim(incident_ref)) IN (${keys.map(() => '?').join(', ')}) ORDER BY id DESC LIMIT 100`)
+            .all(...keys);
         return respond({ entries });
       }
       if (method === 'POST' && subroute === 'ob-links' && !match[3]) {
@@ -533,6 +714,8 @@ function createIncidentRoutes(filename, dependencies) {
           .get(Number(body.entry_id) || 0, String(body.ob_number || ''), String(body.created_at || ''));
         if (!entry) fail(404, 'This OB entry changed. Search for the entry again.');
         transaction(() => {
+          assertIdle(id);
+          if (incidentLinks.all(id).some(link => link.entry_id === entry.id && link.entry_created_at === entry.created_at)) return;
           const result = db.prepare(`INSERT OR IGNORE INTO incident_ob_links
             (case_id, entry_id, ob_number, entry_created_at, snapshot_json) VALUES (?, ?, ?, ?, ?)`)
             .run(id, entry.id, entry.ob_number, entry.created_at, JSON.stringify(entry));
@@ -544,8 +727,10 @@ function createIncidentRoutes(filename, dependencies) {
         const who = actor(await readBody(req));
         const linkId = Number(match[3]);
         transaction(() => {
+          assertIdle(id);
           const link = db.prepare('SELECT * FROM incident_ob_links WHERE id = ? AND case_id = ?').get(linkId, id);
           if (!link) return;
+          if (link.automatic) fail(409, 'The OB created when this INC was registered stays linked.');
           db.prepare('DELETE FROM incident_ob_links WHERE id = ? AND case_id = ?').run(linkId, id);
           audit(id, who, 'UNLINK_OB', link.ob_number, JSON.parse(link.snapshot_json), null);
         });

@@ -160,6 +160,7 @@ function openAndInitDb() {
       VALUES (?, 'DATABASE_INITIALIZED', 'System', 'Fresh SQLite database initialized on persistent volume — ready for live logging or .xlsm workbook import.')
     `).run(new Date().toISOString());
   }
+  ensureIncidentLedgerSchema(conn);
   applyConfiguredAdminPassword(conn);
   return conn;
 }
@@ -433,6 +434,11 @@ function buildWhereClause(params) {
   const where = [];
   const bind = [];
 
+  const ob = params.get('ob')?.trim();
+  if (ob) {
+    where.push('le.ob_number = ? COLLATE NOCASE');
+    bind.push(ob);
+  }
   const q = (params.get('q') || '').trim();
   if (q) {
     // Sanitize FTS5 query tokens safely using prefix matching
@@ -535,8 +541,130 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon',
 };
 
+function ensureIncidentLedgerSchema(conn) {
+  const columns = conn.prepare('PRAGMA table_info(log_entries)').all();
+  if (!columns.some(column => column.name === 'incident_registry_case_id')) {
+    conn.exec('ALTER TABLE log_entries ADD COLUMN incident_registry_case_id INTEGER');
+  }
+  conn.exec(`
+    CREATE TABLE IF NOT EXISTS incident_operation_receipts (
+      operation_id TEXT PRIMARY KEY, result_json TEXT NOT NULL
+    );
+  `);
+}
+
+function dailyTransaction(work) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = work();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+function appendLogEntry(body, registryCaseId = null) {
+  const description = String(body.description || '').trim();
+  const recordedBy = String(body.recorded_by || '').trim();
+  const logDate = String(body.log_date || new Date().toISOString().slice(0, 10)).trim();
+  const timeStarted = body.time_started ? String(body.time_started).trim() : null;
+  const timeEnded = body.time_ended ? String(body.time_ended).trim() : null;
+  const supplemental = String(body.supplemental || '').trim();
+
+  let finalDesc = description;
+  if (body.is_retroactive && !finalDesc.startsWith('補錄')) {
+    const retroTime = body.retro_time ? `${String(body.retro_time).trim()} ` : '';
+    finalDesc = `補錄: ${retroTime}${finalDesc}`;
+  }
+
+  const cls = autoClassify(finalDesc, body.site, body.category, body.is_retroactive, body.is_incident);
+  const severity = body.severity && ['routine', 'medium', 'high'].includes(body.severity) ? body.severity : cls.severity;
+  const obNumber = nextObNumber();
+  const ts = nowIso();
+
+  const info = db.prepare(`
+    INSERT INTO log_entries (
+      ob_number, log_date, time_started, time_ended, description,
+      recorded_by, recorded_by_raw, supplemental, site, category,
+      phase, is_retroactive, is_incident, severity, incident_ref,
+      is_locked, created_at, updated_at, incident_registry_case_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+  `).run(
+    obNumber, logDate, timeStarted, timeEnded, finalDesc,
+    recordedBy, recordedBy, supplemental, cls.site, cls.category,
+    (registryCaseId === null ? cls.phase : 'event'), cls.isRetro, cls.isIncident, severity, registryCaseId === null ? cls.incidentRef : body.incident_ref,
+    ts, ts, registryCaseId
+  );
+
+  const created = db.prepare('SELECT * FROM log_entries WHERE id = ?').get(info.lastInsertRowid);
+  logAudit({
+    action: 'ENTRY_CREATED',
+    actor: recordedBy,
+    entryId: created.id,
+    obNumber: created.ob_number,
+    reason: registryCaseId !== null ? 'Created and locked from the Incident Register'
+      : cls.isRetro ? 'Retroactive (補錄) log entry committed & locked' : 'Real-time log entry committed & locked',
+    after: created,
+  });
+  return created;
+}
+
+const incidentSites = {
+  MI: 'MEGA-i (Mi)', PLUS: 'MEGA Plus', TWO: 'MEGA Two', ONE: 'MEGA One',
+  GW: 'MEGA Gateway (GW)', IDC: 'IDC / Tower B',
+};
+
+function applyDailyIncidentOperation(operation) {
+  return dailyTransaction(() => {
+    const receipt = db.prepare('SELECT result_json FROM incident_operation_receipts WHERE operation_id = ?').get(operation.id);
+    if (receipt) return JSON.parse(receipt.result_json);
+
+    const payload = JSON.parse(operation.payload_json);
+    let entries;
+    if (operation.kind === 'CREATE') {
+      const { site, date, time, case_summary, inc } = payload;
+      entries = [appendLogEntry({
+        description: `${inc} · ${case_summary}`,
+        recorded_by: operation.actor, log_date: date, time_started: time,
+        site: incidentSites[site.toUpperCase()] || site, category: 'Incident / Fault',
+        is_incident: true, incident_ref: inc,
+      }, operation.case_id)];
+    } else {
+      const find = db.prepare('SELECT * FROM log_entries WHERE id = ? AND created_at = ?');
+      const update = db.prepare('UPDATE log_entries SET incident_ref = ?, incident_registry_case_id = ?, updated_at = ? WHERE id = ?');
+      entries = [];
+      const updated = new Map();
+      for (const link of payload.links) {
+        const row = find.get(link.entry_id, link.entry_created_at);
+        if (!row || (row.ob_number !== link.ob_number && row.incident_registry_case_id !== operation.case_id)) continue;
+        if (updated.has(row.id)) {
+          entries.push({ ...updated.get(row.id), previous_ob_number: link.ob_number });
+          continue;
+        }
+        const ref = row.incident_ref?.trim().toUpperCase();
+        if ((row.incident_registry_case_id !== null && row.incident_registry_case_id !== operation.case_id)
+            || (ref && !payload.allowed_refs.includes(ref) && ref !== operation.new_inc)) {
+          const error = new Error(`OB ${row.ob_number} belongs to a different INC. Review its link before correcting the number.`);
+          error.status = 409;
+          throw error;
+        }
+        update.run(operation.new_inc, operation.case_id, nowIso(), row.id);
+        const after = find.get(row.id, row.created_at);
+        logAudit({ action: 'INC_CORRECTED', actor: operation.actor, entryId: row.id,
+          obNumber: row.ob_number, reason: operation.reason, before: row, after });
+        updated.set(row.id, after);
+        entries.push({ ...after, previous_ob_number: link.ob_number });
+      }
+    }
+    db.prepare('INSERT INTO incident_operation_receipts VALUES (?, ?)').run(operation.id, JSON.stringify(entries));
+    return entries;
+  });
+}
+
 const incidentRoutes = createIncidentRoutes(path.join(path.dirname(DB_PATH), 'csoc_incidents.db'), {
-  dailyDb: () => db, sendJson, readBody, readRawBody, getAdminSession,
+  dailyDb: () => db, applyDailyIncidentOperation, sendJson, readBody, readRawBody, getAdminSession,
 });
 
 const server = http.createServer(async (req, res) => {
@@ -587,7 +715,7 @@ const server = http.createServer(async (req, res) => {
           source_workbook: getSetting('source_workbook', 'CSOC_-_Security_Daily_Log_2026.xlsm'),
           session_timer_minutes: Number(getSetting('session_timer_minutes', '10')),
           next_ob_preview: previewNextObNumber(),
-          sites: SITES,
+          sites: [...new Set([...SITES, ...db.prepare('SELECT DISTINCT site FROM log_entries ORDER BY site').all().map(row => row.site)])],
           categories: CATEGORIES,
           operators,
           active_patrols: activePatrols,
@@ -635,46 +763,7 @@ const server = http.createServer(async (req, res) => {
         if (!description) return sendJson(res, 400, { error: 'Description is required.' });
         if (!recordedBy) return sendJson(res, 400, { error: 'Recorded By operator is required.' });
 
-        const logDate = String(body.log_date || new Date().toISOString().slice(0, 10)).trim();
-        const timeStarted = body.time_started ? String(body.time_started).trim() : null;
-        const timeEnded = body.time_ended ? String(body.time_ended).trim() : null;
-        const supplemental = String(body.supplemental || '').trim();
-
-        let finalDesc = description;
-        if (body.is_retroactive && !finalDesc.startsWith('補錄')) {
-          const retroTime = body.retro_time ? `${String(body.retro_time).trim()} ` : '';
-          finalDesc = `補錄: ${retroTime}${finalDesc}`;
-        }
-
-        const cls = autoClassify(finalDesc, body.site, body.category, body.is_retroactive, body.is_incident);
-        const severity = body.severity && ['routine', 'medium', 'high'].includes(body.severity) ? body.severity : cls.severity;
-        const obNumber = nextObNumber();
-        const ts = nowIso();
-
-        const info = db.prepare(`
-          INSERT INTO log_entries (
-            ob_number, log_date, time_started, time_ended, description,
-            recorded_by, recorded_by_raw, supplemental, site, category,
-            phase, is_retroactive, is_incident, severity, incident_ref,
-            is_locked, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
-        `).run(
-          obNumber, logDate, timeStarted, timeEnded, finalDesc,
-          recordedBy, recordedBy, supplemental, cls.site, cls.category,
-          cls.phase, cls.isRetro, cls.isIncident, severity, cls.incidentRef,
-          ts, ts
-        );
-
-        const created = db.prepare('SELECT * FROM log_entries WHERE id = ?').get(info.lastInsertRowid);
-        logAudit({
-          action: 'ENTRY_CREATED',
-          actor: recordedBy,
-          entryId: created.id,
-          obNumber: created.ob_number,
-          reason: cls.isRetro ? 'Retroactive (補錄) log entry committed & locked' : 'Real-time log entry committed & locked',
-          after: created,
-        });
-
+        const created = dailyTransaction(() => appendLogEntry(body));
         return sendJson(res, 201, { entry: created, next_ob_preview: previewNextObNumber() });
       }
 
@@ -768,7 +857,7 @@ const server = http.createServer(async (req, res) => {
           obNumber, logDate, timeStarted, timeEnded,
           description, recordedBy, supplemental,
           cls.site, cls.category, cls.phase, cls.isRetro,
-          cls.isIncident, severity, cls.incidentRef,
+          cls.isIncident, severity, existing.incident_registry_case_id === null ? cls.incidentRef : existing.incident_ref,
           clearWarning, nowIso(), id
         );
 
@@ -890,6 +979,11 @@ const server = http.createServer(async (req, res) => {
 
           // Preserve credentials and the last applied environment value when swapping databases.
           const stagedConn = new DatabaseSync(stagingDb);
+          ensureIncidentLedgerSchema(stagedConn);
+          const addReceipt = stagedConn.prepare('INSERT INTO incident_operation_receipts VALUES (?, ?)');
+          for (const receipt of db.prepare('SELECT operation_id, result_json FROM incident_operation_receipts').all()) {
+            addReceipt.run(receipt.operation_id, receipt.result_json);
+          }
           const stagedSetting = stagedConn.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
           for (const key of ['admin_password_hash', 'admin_password_env_hash']) {
             const value = getSetting(key);

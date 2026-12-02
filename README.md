@@ -19,6 +19,8 @@ Full-stack Central Security Operations Center (CSOC) daily log platform replacin
 
 The register uses `csoc_incidents.db` beside the Daily Log database. Keep both files on the persistent volume. The existing Daily Log import replaces its own database. Linked incidents retain a snapshot of each confirmed OB entry.
 
+Use the INC number to open and update a registered incident. Each new registration creates one locked Daily Log OB. A VP / SDM operator can correct the number with a reason. The register retains the previous number for lookup, and linked live OB entries show the corrected reference alongside their original description. Historical duplicates and rows with unrecognized or missing numbers are available under **History**.
+
 Case changes, including eF1 PO updates, are recorded under the selected on-duty operator. ServiceNow references are checked against the local register. Reports use the incident date in Hong Kong and show the register's current case statuses. The overdue list includes In Progress and On Hold. The report's active counts also include Mitigated. The site closure rate groups Resolved, Transfer, and Cancel.
 
 ---

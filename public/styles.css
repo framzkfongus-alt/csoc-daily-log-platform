@@ -1933,6 +1933,7 @@ html, body {
 .case-surface form > label .input { width: 100%; max-width: 100%; box-sizing: border-box; }
 .case-filters { margin: 0 0 12px; }
 .case-actions { align-items: center; margin-top: 12px; }
+#case-number-form label:has([name="reason"]) { flex: 1 1 240px; }
 .case-pagination { align-items: center; margin-top: 10px; color: var(--ink-secondary); }
 .case-pagination > span { margin-right: auto; }
 .case-note { font-size: 0.8125rem; color: var(--ink-secondary); margin: 6px 0 10px; }
@@ -1957,6 +1958,9 @@ html, body {
 .case-table-wrap + .case-table-wrap { margin-top: 12px; }
 .case-list-summary { display: block; min-width: 170px; max-width: 380px; overflow-wrap: anywhere; }
 .case-record-button, .case-status, .case-due, .case-flag { white-space: nowrap; }
+.tag-inc-link { font-family: inherit; cursor: pointer; }
+.tag-inc-link:hover { text-decoration: underline; }
+.tag-inc-link:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
 .case-status, .case-due, .case-flag {
   display: inline-block;
   padding: 2px 6px;

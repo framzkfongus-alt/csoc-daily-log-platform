@@ -388,12 +388,13 @@
       <section class="view-panel" id="view-incidents">
         <div class="section-header-bar">
           <h2>Cases and follow-up</h2>
-          <button type="button" class="btn btn-primary" id="btn-new-incident">New case</button>
+          <button type="button" class="btn btn-primary" id="btn-new-incident">New INC</button>
         </div>
 
         <nav class="case-tabs" aria-label="Incident register views">
           <button type="button" class="btn btn-ghost" data-case-tab="cases" aria-pressed="true">All cases</button>
           <button type="button" class="btn btn-ghost" data-case-tab="overdue" aria-pressed="false">Overdue</button>
+          <button type="button" class="btn btn-ghost" data-case-tab="history" aria-pressed="false">History</button>
           <button type="button" class="btn btn-ghost" data-case-tab="reports" aria-pressed="false">Reports</button>
           <button type="button" class="btn btn-ghost" data-case-tab="lookup" aria-pressed="false">INC / PRB lookup</button>
           <button type="button" class="btn btn-ghost" data-case-tab="import" aria-pressed="false">Workbook import</button>
@@ -403,7 +404,7 @@
 
         <section id="case-table-panel" aria-label="Incident cases">
           <form id="case-filters" class="case-filters">
-            <label>Search cases<input class="input" name="q" type="search" placeholder="Case ID, INC, PRB, description…"></label>
+            <label>Search incidents<input class="input" name="q" type="search" placeholder="INC, PRB, description…"></label>
             <label>Site<select class="input-select" name="site" data-case-option="site"></select></label>
             <label>Status<select class="input-select" name="status" data-case-option="status"></select></label>
             <label>Type<select class="input-select" name="type" data-case-option="type"></select></label>

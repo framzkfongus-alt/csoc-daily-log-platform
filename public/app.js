@@ -130,7 +130,8 @@
   function buildFilterQuery(includePaging = true) {
     const p = new URLSearchParams();
     const f = state.filters;
-    if (f.q) p.set('q', f.q);
+    if (f.ob) p.set('ob', f.ob);
+    else if (f.q) p.set('q', f.q);
     if (f.site && f.site !== 'all') p.set('site', f.site);
     if (f.category && f.category !== 'all') p.set('category', f.category);
     if (f.operator && f.operator !== 'all') p.set('operator', f.operator);
@@ -317,7 +318,7 @@
     audit: ['Audit Trail & Governance', 'VP/SDM unlock history, VBA protection controls, and Excel migration anomalies'],
   };
 
-  function switchView(viewName) {
+  function switchView(viewName, incidentNumber) {
     state.view = viewName;
     document.querySelector('.topbar').classList.toggle('topbar-incidents', viewName === 'incidents');
     document.querySelectorAll('.nav-item').forEach((btn) => {
@@ -335,7 +336,7 @@
 
     if (viewName === 'ledger') loadEntries();
     else if (viewName === 'patrols') renderActivePatrolsUI();
-    else if (viewName === 'incidents') incidentRegister.open();
+    else if (viewName === 'incidents') incidentRegister.open(incidentNumber);
     else if (viewName === 'analytics') loadAnalyticsView();
     else if (viewName === 'audit') loadAuditView();
   }
@@ -349,6 +350,13 @@
     state.page = data.page;
     state.totalPages = data.total_pages;
     renderLedgerRows();
+  }
+
+  function incidentTag(number) {
+    const value = String(number);
+    return /^INC\d{6,10}$/i.test(value)
+      ? `<button type="button" class="tag tag-inc tag-inc-link" data-daily-inc="${esc(value)}">${esc(value)}</button>`
+      : `<span class="tag tag-inc">${esc(value)}</span>`;
   }
 
   function renderLedgerRows() {
@@ -378,7 +386,7 @@
       tags.push(`<span class="tag tag-site">${esc(e.site)}</span>`);
       tags.push(`<span class="tag">${esc(e.category)}</span>`);
       if (e.is_retroactive) tags.push(`<span class="tag tag-retro">補錄 Retroactive</span>`);
-      if (e.incident_ref) tags.push(`<span class="tag tag-inc">${esc(e.incident_ref)}</span>`);
+      if (e.incident_ref) tags.push(incidentTag(e.incident_ref));
       else if (e.is_incident) tags.push(`<span class="tag tag-inc">Incident</span>`);
       if (e.data_warning) tags.push(`<span class="tag tag-warn" title="${esc(e.data_warning)}">&#9888; ${esc(e.data_warning)}</span>`);
 
@@ -490,7 +498,6 @@
         $('badge-total-logs').textContent = state.bootstrap.stats.total_entries.toLocaleString();
         if (res.entry.is_incident) {
           state.bootstrap.stats.total_incidents += 1;
-          $('badge-incidents').textContent = state.bootstrap.stats.total_incidents.toLocaleString();
         }
       }
       state.page = 1;
@@ -625,7 +632,7 @@
         <div class="incident-top">
           <div class="incident-meta">
             <span class="mono" style="font-weight:700;">${esc(e.ob_number)}</span>
-            ${e.incident_ref ? `<span class="tag tag-inc">${esc(e.incident_ref)}</span>` : `<span class="tag tag-inc">${esc(e.category)}</span>`}
+            ${e.incident_ref ? incidentTag(e.incident_ref) : `<span class="tag tag-inc">${esc(e.category)}</span>`}
             <span class="tag tag-site">${esc(e.site)}</span>
             <span class="mono" style="font-size:12px;color:var(--ink-secondary);">${esc(formatDMY(e.log_date))} ${esc(e.time_started || e.time_ended || '')}</span>
             <span style="font-size:12px;color:var(--ink-muted);">by ${esc(e.recorded_by)}</span>
@@ -927,6 +934,29 @@
     openModal('modal-edit');
   }
 
+  function resetLedgerFilters(ob = '') {
+    state.filters = {
+      q: ob, ob, site: 'all', category: 'all', operator: 'all',
+      date_from: '', date_to: '', sort: 'newest',
+      retro_only: false, incidents_only: false, has_supplemental: false, warnings_only: false, preset: 'all',
+    };
+    $('filter-q').value = ob;
+    $('filter-date-from').value = '';
+    $('filter-date-to').value = '';
+    $('filter-site').value = 'all';
+    $('filter-category').value = 'all';
+    $('filter-operator').value = 'all';
+    $('filter-sort').value = 'newest';
+    document.querySelectorAll('.chip-filter').forEach((c) => c.classList.remove('active'));
+    document.querySelectorAll('.preset-btn').forEach((b) => b.classList.toggle('active', b.dataset.preset === 'all'));
+    state.page = 1;
+  }
+
+  function openDailyLog(ob) {
+    resetLedgerFilters(ob);
+    switchView('ledger');
+  }
+
   // ==================== EVENT BINDINGS ====================
   function bindEvents() {
     // Navigation
@@ -1031,9 +1061,10 @@
     let searchTimer = null;
     $('filter-q').addEventListener('input', (e) => {
       clearTimeout(searchTimer);
+      state.filters.ob = '';
+      state.filters.q = e.target.value.trim();
+      state.page = 1;
       searchTimer = setTimeout(() => {
-        state.filters.q = e.target.value.trim();
-        state.page = 1;
         loadEntries();
       }, 220);
     });
@@ -1088,24 +1119,7 @@
       });
     });
 
-    $('btn-reset-filters').addEventListener('click', () => {
-      state.filters = {
-        q: '', site: 'all', category: 'all', operator: 'all',
-        date_from: '', date_to: '', sort: 'newest',
-        retro_only: false, incidents_only: false, has_supplemental: false, warnings_only: false, preset: 'all',
-      };
-      $('filter-q').value = '';
-      $('filter-date-from').value = '';
-      $('filter-date-to').value = '';
-      $('filter-site').value = 'all';
-      $('filter-category').value = 'all';
-      $('filter-operator').value = 'all';
-      $('filter-sort').value = 'newest';
-      document.querySelectorAll('.chip-filter').forEach((c) => c.classList.remove('active'));
-      document.querySelectorAll('.preset-btn').forEach((b) => b.classList.toggle('active', b.dataset.preset === 'all'));
-      state.page = 1;
-      loadEntries();
-    });
+    $('btn-reset-filters').addEventListener('click', () => { resetLedgerFilters(); loadEntries(); });
 
     // Pagination
     $('page-size-select').addEventListener('change', (e) => {
@@ -1134,6 +1148,9 @@
 
     // Delegated clicks (Supplemental, Edit, Start/Finish Patrol)
     document.body.addEventListener('click', (e) => {
+      const inc = e.target.closest('[data-daily-inc]');
+      if (inc) return switchView('incidents', inc.dataset.dailyInc);
+
       const suppBtn = e.target.closest('[data-supp-id]');
       if (suppBtn) return openSupplementalModal(suppBtn.dataset.suppId);
 
@@ -1392,6 +1409,7 @@
   const incidentRegister = window.createIncidentRegister({
     api, esc, toast, getActor: () => state.activeOperator,
     getAdmin: () => Boolean(state.adminToken), loadAlerts: loadIncidentAlerts,
+    openDailyLog, refreshDaily: loadBootstrap,
   });
 
   init().catch((err) => {
