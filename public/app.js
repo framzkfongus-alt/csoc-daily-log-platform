@@ -232,6 +232,7 @@
     pill.classList.toggle('unlocked', unlocked);
     $('protection-pill-text').textContent = unlocked ? 'VP / SDM Unlocked' : 'Protected (Append-Only)';
     $('btn-admin-unlock-label').textContent = unlocked ? 'Save & Re-Lock' : 'VP / SDM Unlock';
+    incidentRegister.updateAdmin();
   }
 
   function clearAdminSession(notify = true) {
@@ -266,7 +267,6 @@
     // Badges & Next OB
     const totalCount = Number(data.stats.total_entries || 0);
     $('badge-total-logs').textContent = totalCount.toLocaleString();
-    $('badge-incidents').textContent = Number(data.stats.total_incidents || 0).toLocaleString();
     $('badge-warnings').textContent = Number(data.stats.total_warnings || 0).toLocaleString();
     $('next-ob-display').textContent = data.next_ob_preview;
     $('composer-ob-tag').textContent = data.next_ob_preview;
@@ -283,6 +283,7 @@
       : data.operators[0].display_name;
     state.activeOperator = $('active-operator-select').value;
     $('patrol-operator-label').textContent = state.activeOperator;
+    incidentRegister.updateOperator();
 
     $('filter-operator').innerHTML = `<option value="all">All Operators (17 Normalized)</option>${opOptions}`;
     $('edit-operator').innerHTML = opOptions;
@@ -311,13 +312,14 @@
   const VIEW_META = {
     ledger: ['Security Daily Log', 'CSOC 2026 Append-Only Operational Ledger'],
     patrols: ['Quick Patrols & SLA Checks', 'One-click Start / Finish patrol logging with live elapsed tracking'],
-    incidents: ['Incidents & Equipment Alerts', 'ServiceNow INC faults, CCTV camera outages, Fire Links, and escalations'],
+    incidents: ['Incident Register', 'CSOC case history and follow-up'],
     analytics: ['Analytics & Shift Handover', '2026 volume trends, 24-hour shift workload, and real-time compliance'],
     audit: ['Audit Trail & Governance', 'VP/SDM unlock history, VBA protection controls, and Excel migration anomalies'],
   };
 
   function switchView(viewName) {
     state.view = viewName;
+    document.querySelector('.topbar').classList.toggle('topbar-incidents', viewName === 'incidents');
     document.querySelectorAll('.nav-item').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.view === viewName);
     });
@@ -327,13 +329,13 @@
     const [title, sub] = VIEW_META[viewName] || ['CSOC Daily Log', ''];
     $('page-title').textContent = title;
     const nextOb = state.bootstrap ? state.bootstrap.next_ob_preview : '';
-    $('page-subtitle').innerHTML = `${esc(sub)} &middot; Next OB: <span class="mono" id="next-ob-display">${esc(nextOb)}</span>`;
+    $('page-subtitle').innerHTML = `${esc(sub)}<span${viewName === 'incidents' ? ' hidden' : ''}> &middot; Next OB: <span class="mono" id="next-ob-display">${esc(nextOb)}</span></span>`;
 
     $('sidebar').classList.remove('open');
 
     if (viewName === 'ledger') loadEntries();
     else if (viewName === 'patrols') renderActivePatrolsUI();
-    else if (viewName === 'incidents') loadIncidentsView();
+    else if (viewName === 'incidents') incidentRegister.open();
     else if (viewName === 'analytics') loadAnalyticsView();
     else if (viewName === 'audit') loadAuditView();
   }
@@ -611,7 +613,7 @@
   }
 
   // ==================== INCIDENTS VIEW ====================
-  async function loadIncidentsView() {
+  async function loadIncidentAlerts() {
     const data = await api('/api/entries?incidents_only=1&limit=100&sort=newest');
     const container = $('incident-list');
     if (!data.entries.length) {
@@ -941,6 +943,7 @@
       state.activeOperator = e.target.value;
       localStorage.setItem('csoc_operator', state.activeOperator);
       $('patrol-operator-label').textContent = state.activeOperator;
+      incidentRegister.updateOperator();
       toast(`Active operator set to ${state.activeOperator}`, 'info');
     });
 
@@ -985,7 +988,7 @@
         updateAdminUI();
         renderLedgerRows();
         if (state.view === 'audit') loadAuditView();
-        if (state.view === 'incidents') loadIncidentsView();
+        if (state.view === 'incidents') loadIncidentAlerts();
         toast(res.message, 'warn');
       } catch (err) {
         $('unlock-error').textContent = err.message;
@@ -1185,7 +1188,7 @@
         closeModal('modal-supplemental');
         toast('Supplemental note appended and audited.', 'success');
         if (state.view === 'ledger') loadEntries();
-        if (state.view === 'incidents') loadIncidentsView();
+        if (state.view === 'incidents') loadIncidentAlerts();
       } catch (err) {
         toast(err.message, 'error');
       }
@@ -1219,7 +1222,7 @@
         loadBootstrap();
         if (state.view === 'ledger') loadEntries();
         if (state.view === 'audit') loadAuditView();
-        if (state.view === 'incidents') loadIncidentsView();
+        if (state.view === 'incidents') loadIncidentAlerts();
       } catch (err) {
         $('edit-error').textContent = err.message;
         $('edit-error').hidden = false;
@@ -1250,14 +1253,6 @@
         $('edit-error').textContent = err.message;
         $('edit-error').hidden = false;
       }
-    });
-
-    // New Incident shortcut from Incidents view
-    $('btn-new-incident').addEventListener('click', () => {
-      switchView('ledger');
-      $('composer-body').classList.remove('collapsed');
-      $('btn-toggle-composer').textContent = 'Collapse';
-      applyTemplate('incident');
     });
 
     // Analytics range & copy handover
@@ -1392,6 +1387,11 @@
     await loadBootstrap();
     await loadEntries();
   }
+
+  const incidentRegister = window.createIncidentRegister({
+    api, esc, toast, getActor: () => state.activeOperator,
+    getAdmin: () => Boolean(state.adminToken), loadAlerts: loadIncidentAlerts,
+  });
 
   init().catch((err) => {
     console.error('Initialization failed:', err);

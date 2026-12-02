@@ -7,7 +7,7 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY package.json server.js ./
+COPY package.json server.js incidents.js ./
 COPY public ./public
 COPY scripts ./scripts
 

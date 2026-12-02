@@ -8,14 +8,15 @@ const crypto = require('node:crypto');
 const { execFile } = require('node:child_process');
 const { URL } = require('node:url');
 const { DatabaseSync } = require('node:sqlite');
+const { createIncidentRoutes } = require('./incidents');
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
 const DB_PATH = path.resolve(process.env.DB_PATH || path.join(DATA_DIR, 'csoc_daily_log.db'));
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const DEFAULT_ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'AskKenny';
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.createHash('sha256').update(`csoc-session:${DEFAULT_ADMIN_PASSWORD}`).digest('hex');
+const MIN_ADMIN_PASSWORD_LENGTH = 12;
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32);
 
 const DEFAULT_OPERATORS = [
   ['801727', 'Mike', 'Senior CSOC Operator'],
@@ -146,7 +147,6 @@ function openAndInitDb() {
 
     const insSet = conn.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
     const defaults = [
-      ['admin_password', DEFAULT_ADMIN_PASSWORD],
       ['platform_title', 'CSOC - Security Daily Log 2026'],
       ['ob_prefix', '2026/CSOC/'],
       ['next_ob_seq', '1'],
@@ -159,6 +159,11 @@ function openAndInitDb() {
       INSERT INTO audit_logs (timestamp, action, actor, reason)
       VALUES (?, 'DATABASE_INITIALIZED', 'System', 'Fresh SQLite database initialized on persistent volume — ready for live logging or .xlsm workbook import.')
     `).run(new Date().toISOString());
+  }
+  const configuredPassword = process.env.ADMIN_PASSWORD || '';
+  if (configuredPassword.length >= MIN_ADMIN_PASSWORD_LENGTH && !conn.prepare("SELECT 1 FROM settings WHERE key = 'admin_password_hash'").get()) {
+    conn.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)')
+      .run('admin_password_hash', hashAdminPassword(configuredPassword));
   }
   return conn;
 }
@@ -214,8 +219,18 @@ function safeCompare(a, b) {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+function hashAdminPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
+  return `${salt}:${crypto.scryptSync(password, salt, 64).toString('hex')}`;
+}
+
+function matchesAdminPassword(password, storedHash) {
+  const [salt, digest] = storedHash.split(':');
+  return Boolean(salt && digest && safeCompare(hashAdminPassword(password, salt), storedHash));
+}
+
 function signAdminToken(actor, expiresAt) {
   const payload = Buffer.from(JSON.stringify({
+    version: 2,
     actor,
     exp: expiresAt,
     jti: crypto.randomBytes(12).toString('hex'),
@@ -234,7 +249,7 @@ function getAdminSession(req) {
   if (!safeCompare(sig, expectedSig)) return null;
   try {
     const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-    if (!data.exp || Date.now() > data.exp) return null;
+    if (data.version !== 2 || !data.exp || Date.now() > data.exp) return null;
     return { token, actor: data.actor || 'VP / SDM', expiresAt: data.exp };
   } catch {
     return null;
@@ -492,6 +507,10 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon',
 };
 
+const incidentRoutes = createIncidentRoutes(path.join(path.dirname(DB_PATH), 'csoc_incidents.db'), {
+  dailyDb: () => db, sendJson, readBody, readRawBody, getAdminSession,
+});
+
 const server = http.createServer(async (req, res) => {
   try {
     const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
@@ -500,6 +519,9 @@ const server = http.createServer(async (req, res) => {
 
     // ==================== API ROUTES ====================
     if (pathname.startsWith('/api/')) {
+      if (pathname === '/api/incidents' || pathname.startsWith('/api/incidents/')) {
+        return await incidentRoutes(req, res, parsedUrl);
+      }
       // 0. Healthcheck endpoint for Railway readiness probes
       if (method === 'GET' && pathname === '/api/health') {
         const cnt = db.prepare('SELECT COUNT(*) AS cnt FROM log_entries').get().cnt;
@@ -740,9 +762,10 @@ const server = http.createServer(async (req, res) => {
         const body = await readBody(req);
         const password = String(body.password || '');
         const actor = String(body.actor || 'VP / SDM').trim();
-        const expected = getSetting('admin_password', DEFAULT_ADMIN_PASSWORD);
+        const expected = getSetting('admin_password_hash');
+        if (!expected) return sendJson(res, 503, { error: `Set ADMIN_PASSWORD to at least ${MIN_ADMIN_PASSWORD_LENGTH} characters to enable VP / SDM unlock.` });
 
-        if (!safeCompare(password, expected)) {
+        if (!matchesAdminPassword(password, expected)) {
           logAudit({
             action: 'UNLOCK_FAILED',
             actor,
@@ -788,13 +811,13 @@ const server = http.createServer(async (req, res) => {
         const body = await readBody(req);
         const current = String(body.current_password || '');
         const nextPwd = String(body.new_password || '').trim();
-        if (!safeCompare(current, getSetting('admin_password', DEFAULT_ADMIN_PASSWORD))) {
+        if (!matchesAdminPassword(current, getSetting('admin_password_hash'))) {
           return sendJson(res, 401, { error: 'Current password does not match.' });
         }
-        if (nextPwd.length < 4) {
-          return sendJson(res, 400, { error: 'New password must be at least 4 characters.' });
+        if (nextPwd.length < MIN_ADMIN_PASSWORD_LENGTH) {
+          return sendJson(res, 400, { error: `New password must be at least ${MIN_ADMIN_PASSWORD_LENGTH} characters.` });
         }
-        setSetting('admin_password', nextPwd);
+        setSetting('admin_password_hash', hashAdminPassword(nextPwd));
         logAudit({
           action: 'PASSWORD_CHANGED',
           actor: `${sess.actor} (VP/SDM Admin)`,
@@ -821,7 +844,6 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 400, { error: 'Invalid Excel workbook. Please upload a valid .xlsm or .xlsx file.' });
         }
 
-        const currentPassword = getSetting('admin_password', DEFAULT_ADMIN_PASSWORD);
         const tmpId = crypto.randomBytes(8).toString('hex');
         const tmpXlsm = path.join(os.tmpdir(), `csoc-upload-${tmpId}.xlsm`);
         const stagingDb = path.join(path.dirname(DB_PATH), `.staging-${tmpId}.db`);
@@ -837,10 +859,10 @@ const server = http.createServer(async (req, res) => {
             });
           });
 
-          // Preserve active VP/SDM password and source filename in the staged DB before swapping
+          // Preserve the configured VP / SDM password hash and workbook name when swapping databases.
           const stagedConn = new DatabaseSync(stagingDb);
           stagedConn.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
-            .run('admin_password', currentPassword);
+            .run('admin_password_hash', getSetting('admin_password_hash'));
           stagedConn.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
             .run('source_workbook', safeName);
           const importedCount = stagedConn.prepare('SELECT COUNT(*) AS cnt FROM log_entries').get().cnt;

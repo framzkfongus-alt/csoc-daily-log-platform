@@ -42,8 +42,8 @@
 
         <button class="nav-item" data-view="incidents" id="nav-incidents">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-          <span>Incidents &amp; Alerts</span>
-          <span class="nav-badge nav-badge-alert" id="badge-incidents">44</span>
+          <span>Incident Register</span>
+          <span class="nav-badge" id="badge-incidents" hidden></span>
         </button>
 
         <button class="nav-item" data-view="analytics" id="nav-analytics">
@@ -89,7 +89,7 @@
 
     <!-- MAIN CONTENT WORKSPACE -->
     <div class="workspace">
-      <!-- ADMIN UNLOCKED BANNER (hidden until VP/SDM unlocks with AskKenny) -->
+      <!-- Admin unlock banner -->
       <div class="admin-banner" id="admin-banner" hidden>
         <div class="admin-banner-left">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>
@@ -387,14 +387,93 @@
       <!-- ==================== VIEW 3: INCIDENTS & ALERTS ==================== -->
       <section class="view-panel" id="view-incidents">
         <div class="section-header-bar">
-          <div>
-            <h2>Incidents, Equipment Faults &amp; Fire Links</h2>
-            <p class="card-sub">ServiceNow INC tickets, CCTV NVR/camera faults, Bio-Star anomalies, Fire Link toggles, and power/voltage events.</p>
-          </div>
-          <button type="button" class="btn btn-primary" id="btn-new-incident">+ Log Incident / Fault</button>
+          <h2>Cases and follow-up</h2>
+          <button type="button" class="btn btn-primary" id="btn-new-incident">New case</button>
         </div>
 
-        <div class="incident-list" id="incident-list"></div>
+        <nav class="case-tabs" aria-label="Incident register views">
+          <button type="button" class="btn btn-ghost" data-case-tab="cases" aria-pressed="true">All cases</button>
+          <button type="button" class="btn btn-ghost" data-case-tab="overdue" aria-pressed="false">Overdue</button>
+          <button type="button" class="btn btn-ghost" data-case-tab="reports" aria-pressed="false">Reports</button>
+          <button type="button" class="btn btn-ghost" data-case-tab="lookup" aria-pressed="false">INC / PRB lookup</button>
+          <button type="button" class="btn btn-ghost" data-case-tab="import" aria-pressed="false">Workbook import</button>
+          <button type="button" class="btn btn-ghost" data-case-tab="alerts" aria-pressed="false">OB alerts</button>
+        </nav>
+        <div id="case-error" class="case-message case-error" role="alert" hidden></div>
+
+        <section id="case-table-panel" aria-label="Incident cases">
+          <form id="case-filters" class="case-filters">
+            <label>Search cases<input class="input" name="q" type="search" placeholder="Case ID, INC, PRB, description…"></label>
+            <label>Site<select class="input-select" name="site" data-case-option="site"></select></label>
+            <label>Status<select class="input-select" name="status" data-case-option="status"></select></label>
+            <label>Type<select class="input-select" name="type" data-case-option="type"></select></label>
+            <label id="case-age-filter" hidden>Age<select class="input-select" name="overdue"><option value="7">7+ days</option><option value="30">30+ days</option><option value="90">90+ days</option></select></label>
+            <button class="btn btn-secondary" type="submit">Apply</button>
+          </form>
+          <details id="case-extra-filters" class="case-extra">
+            <summary>More filters</summary>
+            <div class="case-filters">
+              <label>Year<input class="input" form="case-filters" name="year" inputmode="numeric" pattern="[0-9]{4}" placeholder="All years"></label>
+              <label>Department<select class="input-select" form="case-filters" name="department" data-case-option="department"></select></label>
+              <label>Level<select class="input-select" form="case-filters" name="level" data-case-option="level"></select></label>
+              <label>IR<select class="input-select" form="case-filters" name="ir" data-case-option="ir"></select></label>
+              <label>Follow-up<select class="input-select" form="case-filters" name="follow_up" data-case-option="follow_up"></select></label>
+              <label>Quotation<select class="input-select" form="case-filters" name="quotation" data-case-option="quotation"></select></label>
+              <label>Sort<select class="input-select" form="case-filters" name="sort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select></label>
+            </div>
+          </details>
+          <p id="case-table-note" class="case-note" hidden>Open cases marked In Progress or On Hold. Age starts on the incident date.</p>
+          <div id="case-list" aria-live="polite"></div>
+          <div class="case-pagination" id="case-pager" hidden>
+            <span id="case-page-label"></span>
+            <button id="case-prev" type="button" class="btn btn-secondary btn-sm">Previous</button>
+            <button id="case-next" type="button" class="btn btn-secondary btn-sm">Next</button>
+          </div>
+        </section>
+
+        <section id="case-editor" class="case-surface" aria-labelledby="case-editor-title" hidden>
+          <div class="section-header-bar">
+            <h3 id="case-editor-title" tabindex="-1">Case</h3>
+            <button type="button" class="btn btn-secondary" id="case-back">Back to register</button>
+          </div>
+          <form id="case-form"></form>
+          <div id="case-related"></div>
+        </section>
+
+        <section id="case-report-panel" aria-label="Incident reports" hidden>
+          <form id="case-report-form" class="case-filters">
+            <label>Report year<input name="year" class="input" inputmode="numeric" pattern="[0-9]{4}" required></label>
+            <label>Site<select id="case-report-site" class="input-select"></select></label>
+            <button type="submit" class="btn btn-secondary">Apply</button>
+          </form>
+          <p class="case-note case-scroll-hint">Swipe tables to see more columns.</p>
+          <div id="case-report" aria-live="polite"></div>
+        </section>
+
+        <section id="case-lookup-panel" class="case-surface" aria-labelledby="case-lookup-title" hidden>
+          <h3 id="case-lookup-title">Check INC and PRB numbers</h3>
+          <form id="case-lookup-form">
+            <label>Ticket numbers<textarea class="input" name="references" rows="5" required placeholder="Paste one or more INC or PRB numbers"></textarea></label>
+            <div class="case-actions"><button type="submit" class="btn btn-primary">Check register</button><button type="reset" class="btn btn-secondary">Clear list</button></div>
+          </form>
+          <div id="case-lookup-result" aria-live="polite"></div>
+        </section>
+
+        <section id="case-import-panel" class="case-surface" aria-labelledby="case-import-title" hidden>
+          <h3 id="case-import-title">Import Incident Report history</h3>
+          <p class="case-note">Preview the All_Site rows, check the exceptions, then confirm the import.</p>
+          <p id="case-import-locked" class="case-note">Unlock VP / SDM mode to preview and import a workbook.</p>
+          <form id="case-import-form" class="case-filters" hidden>
+            <label>Incident Report workbook<input class="input" name="workbook" type="file" accept=".xlsx,.xlsm" required></label>
+            <button type="submit" class="btn btn-secondary">Preview import</button>
+          </form>
+          <div id="case-import-result" aria-live="polite"></div>
+        </section>
+
+        <section id="case-alerts-panel" aria-labelledby="case-alerts-title" hidden>
+          <div class="section-header-bar"><h3 id="case-alerts-title">Latest incident entries in the Daily Log</h3></div>
+          <div class="incident-list" id="incident-list"></div>
+        </section>
       </section>
 
       <!-- ==================== VIEW 4: ANALYTICS & SHIFT HANDOVER ==================== -->
@@ -502,7 +581,7 @@
               </li>
               <li>
                 <strong>VP / SDM Password Unlock</strong>
-                <span>Replaces VBA <code>UnprotectWorkbook</code>. Historical edits and deletions return HTTP 403 unless authorized via the VP/SDM password (`AskKenny`) with a mandatory audit reason.</span>
+                <span>Replaces VBA <code>UnprotectWorkbook</code>. Historical edits and deletions require VP / SDM unlock and an audit reason.</span>
               </li>
               <li>
                 <strong>Multi-User Concurrency + 10-Min Timer</strong>
@@ -696,7 +775,7 @@
           </div>
           <div class="field">
             <label for="pwd-new">New Password</label>
-            <input type="password" id="pwd-new" class="input" minlength="4" required />
+            <input type="password" id="pwd-new" class="input" minlength="12" required />
           </div>
           <div class="form-error" id="pwd-error" hidden></div>
         </div>
@@ -711,6 +790,7 @@
   <!-- TOAST NOTIFICATIONS -->
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
+  <script src="/incidents.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

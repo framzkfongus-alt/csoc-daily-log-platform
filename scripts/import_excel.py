@@ -340,10 +340,9 @@ def import_xlsm(xlsm_path: str, db_path: str):
             (sid, name, f'{sid} {name}', role)
         )
 
-    # Seed platform settings (including the exact Excel protect/VBA password)
+    # Seed workbook metadata. The server configures VP / SDM credentials.
     now_iso = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     settings = [
-        ('admin_password', 'AskKenny'),
         ('platform_title', 'CSOC - Security Daily Log 2026'),
         ('ob_prefix', '2026/CSOC/'),
         ('session_timer_minutes', '10'),

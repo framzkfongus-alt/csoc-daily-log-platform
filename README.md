@@ -4,17 +4,28 @@ Full-stack Central Security Operations Center (CSOC) daily log platform replacin
 
 ## Key Capabilities
 - **Append-Only Row Locking**: Every committed entry is locked server-side (`is_locked = 1`), replacing VBA `ProtectDailyLogSheet`. Operators can freely append new logs and timestamped supplemental follow-up notes without unlocking.
-- **VP / SDM Admin Unlock**: Replaces VBA `UnprotectWorkbook`. Historical edits, deletions, and `.xlsm` imports require the VP / SDM password (`ADMIN_PASSWORD`, default `AskKenny`), use stateless HMAC-SHA256 tokens, and log every change with a mandatory audit reason.
+- **VP / SDM Admin Unlock**: Replaces VBA `UnprotectWorkbook`. Historical edits, deletions, and workbook imports require the configured VP / SDM password and an audit record.
 - **One-Click Quick Patrols**: Live Start / Finish tracker for standard CSOC CCTV Live Patrols, SLA Live & Recording Checks, and System Checks.
 - **FTS5 Full-Text Search & Classification**: Instant search across OB numbers, descriptions, ServiceNow `INC...` tickets, `補錄` retroactive entries, sites, normalized operators, and Excel data-quality anomalies.
 - **Day / Night Shift Mode & 10-Min Session Timer**: Dual light/dark control-room UI plus the 10-minute session timer migrated from Excel `TakeABreakAndTimer`.
 - **Excel & CSV Export**: Exports filtered or full logs as UTF-8 CSV or CSOC-formatted `.xls` preserving red `補錄` styling.
+- **Incident Register**: Tracks CSOC incident cases and links related OB entries. Provides overdue views, INC/PRB lookup, and year-based all-site and site-by-site reports.
+
+## Import Incident Report history
+
+1. Unlock VP / SDM mode and open **Incident Register → Workbook import**.
+2. Choose the Incident Report `.xlsx` and select **Preview import**. Compare the source row count and review missing or repeated INC numbers and unusual values.
+3. Select **Confirm import** to add the source rows. Repeating the same workbook import returns the original batch. The register retains the source row, original values, and cell notes.
+
+The register uses `csoc_incidents.db` beside the Daily Log database. Keep both files on the persistent volume. The existing Daily Log import replaces its own database. Linked incidents retain a snapshot of each confirmed OB entry.
+
+Case changes, including eF1 PO updates, are recorded under the selected on-duty operator. ServiceNow references are checked against the local register. Reports use the incident date in Hong Kong and show the register's current case statuses. The overdue list includes In Progress and On Hold. The report's active counts also include Mitigated. The site closure rate groups Resolved, Transfer, and Cancel.
 
 ---
 
 ## Deploy on Railway (Recommended)
 
-> **Data Privacy**: `.xlsm` workbooks and `.db` SQLite files are excluded from Git via `.gitignore` so real operational security logs never enter source control.
+> **Data Privacy**: `.xlsx` and `.xlsm` workbooks and SQLite data files are excluded from Git via `.gitignore`.
 
 1. **Create a new Railway Project**:
    - Open [Railway](https://railway.com/new) → **Deploy from GitHub repo** → select `framzkfongus-alt/csoc-daily-log-platform`.
@@ -24,7 +35,7 @@ Full-stack Central Security Operations Center (CSOC) daily log platform replacin
    - Set **Mount Path** to `/data`.
 3. **Set Environment Variables** (Service → **Variables**):
    - `DATA_DIR` = `/data`
-   - `ADMIN_PASSWORD` = `AskKenny` *(or your preferred VP / SDM password)*
+   - `ADMIN_PASSWORD` = a new random VP / SDM password of at least 12 characters, entered as a deployment secret
    - `SESSION_SECRET` = `<any random 32+ character string>`
 4. **Generate Public Domain**:
    - Service → **Settings** → **Networking** → **Generate Domain**.
@@ -38,6 +49,8 @@ Full-stack Central Security Operations Center (CSOC) daily log platform replacin
 ## Local Development
 
 Requires **Node.js 22+** (uses built-in `node:sqlite`, zero npm dependencies) and **Python 3** (for `.xlsm` import).
+
+Set `ADMIN_PASSWORD` to a new password of at least 12 characters in the environment at the first start of this release to enable VP / SDM unlock. The server initializes a salted password hash and stores subsequent password changes in SQLite. Set `SESSION_SECRET` to a random value in persistent deployments so active unlock sessions can survive restarts.
 
 ```bash
 # Optional: pre-import a local workbook into data/csoc_daily_log.db
