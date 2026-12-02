@@ -1305,7 +1305,8 @@
           }),
         });
         closeModal('modal-change-pwd');
-        toast('VP / SDM protection password updated.', 'success');
+        clearAdminSession(false);
+        toast('VP / SDM password updated. Unlock again with the new password.', 'success');
         loadAuditView();
       } catch (err) {
         $('pwd-error').textContent = err.message;

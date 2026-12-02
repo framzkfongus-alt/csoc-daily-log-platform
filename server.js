@@ -160,11 +160,7 @@ function openAndInitDb() {
       VALUES (?, 'DATABASE_INITIALIZED', 'System', 'Fresh SQLite database initialized on persistent volume — ready for live logging or .xlsm workbook import.')
     `).run(new Date().toISOString());
   }
-  const configuredPassword = process.env.ADMIN_PASSWORD || '';
-  if (configuredPassword.length >= MIN_ADMIN_PASSWORD_LENGTH && !conn.prepare("SELECT 1 FROM settings WHERE key = 'admin_password_hash'").get()) {
-    conn.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)')
-      .run('admin_password_hash', hashAdminPassword(configuredPassword));
-  }
+  applyConfiguredAdminPassword(conn);
   return conn;
 }
 
@@ -228,6 +224,38 @@ function matchesAdminPassword(password, storedHash) {
   return Boolean(salt && digest && safeCompare(hashAdminPassword(password, salt), storedHash));
 }
 
+function applyConfiguredAdminPassword(conn) {
+  const password = process.env.ADMIN_PASSWORD || '';
+  if (password.length < MIN_ADMIN_PASSWORD_LENGTH) return;
+
+  conn.exec('BEGIN IMMEDIATE');
+  try {
+    const find = conn.prepare('SELECT value FROM settings WHERE key = ?');
+    const appliedHash = find.get('admin_password_env_hash')?.value || '';
+    if (!matchesAdminPassword(password, appliedHash)) {
+      const activeHash = find.get('admin_password_hash')?.value || '';
+      const unchanged = matchesAdminPassword(password, activeHash);
+      const hash = unchanged ? activeHash : hashAdminPassword(password);
+      conn.prepare(`INSERT INTO settings (key, value)
+        VALUES ('admin_password_hash', ?), ('admin_password_env_hash', ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(hash, hash);
+      if (activeHash && !unchanged) {
+        conn.prepare(`INSERT INTO audit_logs (timestamp, action, actor, reason)
+          VALUES (?, 'PASSWORD_CHANGED', 'System', 'Updated VP / SDM password from deployment configuration')`).run(nowIso());
+      }
+    }
+    conn.exec('COMMIT');
+  } catch (error) {
+    conn.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+function adminTokenSignature(payload) {
+  const hash = getSetting('admin_password_hash');
+  return crypto.createHmac('sha256', SESSION_SECRET).update(hash).update('.').update(payload).digest('base64url');
+}
+
 function signAdminToken(actor, expiresAt) {
   const payload = Buffer.from(JSON.stringify({
     version: 2,
@@ -235,7 +263,7 @@ function signAdminToken(actor, expiresAt) {
     exp: expiresAt,
     jti: crypto.randomBytes(12).toString('hex'),
   })).toString('base64url');
-  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  const sig = adminTokenSignature(payload);
   return `${payload}.${sig}`;
 }
 
@@ -245,7 +273,7 @@ function getAdminSession(req) {
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [payload, sig] = parts;
-  const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  const expectedSig = adminTokenSignature(payload);
   if (!safeCompare(sig, expectedSig)) return null;
   try {
     const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
@@ -530,6 +558,7 @@ const server = http.createServer(async (req, res) => {
           entries: cnt,
           db_path: DB_PATH,
           uptime_s: Math.round(process.uptime()),
+          revision: process.env.RAILWAY_GIT_COMMIT_SHA || null,
         });
       }
 
@@ -859,12 +888,14 @@ const server = http.createServer(async (req, res) => {
             });
           });
 
-          // Preserve the configured VP / SDM password hash and workbook name when swapping databases.
+          // Preserve credentials and the last applied environment value when swapping databases.
           const stagedConn = new DatabaseSync(stagingDb);
-          stagedConn.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
-            .run('admin_password_hash', getSetting('admin_password_hash'));
-          stagedConn.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
-            .run('source_workbook', safeName);
+          const stagedSetting = stagedConn.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+          for (const key of ['admin_password_hash', 'admin_password_env_hash']) {
+            const value = getSetting(key);
+            if (value) stagedSetting.run(key, value);
+          }
+          stagedSetting.run('source_workbook', safeName);
           const importedCount = stagedConn.prepare('SELECT COUNT(*) AS cnt FROM log_entries').get().cnt;
           stagedConn.prepare(`
             INSERT INTO audit_logs (timestamp, action, actor, reason, after_json)

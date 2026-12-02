@@ -50,7 +50,7 @@ Case changes, including eF1 PO updates, are recorded under the selected on-duty 
 
 Requires **Node.js 22+** (uses built-in `node:sqlite`, zero npm dependencies) and **Python 3** (for `.xlsm` import).
 
-Set `ADMIN_PASSWORD` to a new password of at least 12 characters in the environment at the first start of this release to enable VP / SDM unlock. The server initializes a salted password hash and stores subsequent password changes in SQLite. Set `SESSION_SECRET` to a random value in persistent deployments so active unlock sessions can survive restarts.
+Set `ADMIN_PASSWORD` to a password of at least 12 characters to enable VP / SDM unlock. On startup, a new environment value replaces the saved password and ends existing unlock sessions. An unchanged environment value preserves any password change made through the web app. In Railway, apply the service’s staged variable changes with **Deploy**. Set `SESSION_SECRET` to a random value in persistent deployments so active unlock sessions can survive ordinary restarts.
 
 ```bash
 # Optional: pre-import a local workbook into data/csoc_daily_log.db
