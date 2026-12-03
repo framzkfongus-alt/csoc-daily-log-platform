@@ -21,7 +21,7 @@ The register uses `csoc_incidents.db` beside the Daily Log database. Keep both f
 
 Use the INC number to open and update a registered incident. Each new registration creates one locked Daily Log OB. A VP / SDM operator can correct the number with a reason. The register retains the previous number for lookup, and linked live OB entries show the corrected reference alongside their original description. Historical duplicates and rows with unrecognized or missing numbers are available under **History**.
 
-In an unlocked VP / SDM session, open an INC and choose **Delete INC record**. A deletion reason is required. The INC is removed from operational views and reports, while its number, audit history and linked OB entries are preserved. Administrators can review the record under **Deleted INCs**.
+In an unlocked VP / SDM session, open an INC and choose **Delete INC** beside **Back to register**. Enter a reason and choose **Confirm deletion**. The INC is removed from operational views and reports, while its number, audit history and linked OB entries are preserved. Administrators can review the record under **Deleted INCs**.
 
 Case changes, including eF1 PO updates, are recorded under the selected on-duty operator. ServiceNow references are checked against the local register. Reports use the incident date in Hong Kong and show the register's current case statuses. The overdue list includes In Progress and On Hold. The report's active counts also include Mitigated. The site closure rate groups Resolved, Transfer, and Cancel.
 

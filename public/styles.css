@@ -1853,6 +1853,9 @@ html, body {
   padding: 16px;
 }
 .case-surface h3, .case-block h3 { font-size: 1rem; margin: 0 0 8px; }
+.case-editor-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.case-delete-panel { border-block: 1px solid var(--border); margin: 12px 0; padding: 12px 0; }
+.case-delete-panel textarea { resize: vertical; }
 .case-filters, .case-actions, .case-pagination {
   display: flex;
   align-items: flex-end;

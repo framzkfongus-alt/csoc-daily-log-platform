@@ -424,8 +424,22 @@
         <section id="case-editor" class="case-surface" aria-labelledby="case-editor-title" hidden>
           <div class="section-header-bar">
             <h3 id="case-editor-title" tabindex="-1">Case</h3>
-            <button type="button" class="btn btn-secondary" id="case-back">Back to register</button>
+            <div class="case-editor-actions">
+              <button type="button" class="btn btn-danger-outline" id="case-delete-toggle" aria-expanded="false" aria-controls="case-removal" hidden>Delete INC</button>
+              <button type="button" class="btn btn-secondary" id="case-back">Back to register</button>
+            </div>
           </div>
+          <section id="case-removal" class="case-delete-panel" aria-label="Confirm INC deletion" hidden>
+            <p class="case-note">Delete <strong id="case-delete-number"></strong> from the register and reports. Linked Daily Log entries and the audit history are retained.</p>
+            <form id="case-delete-form">
+              <label>Reason for deletion<textarea class="input" name="reason" required maxlength="2000" rows="3"></textarea></label>
+              <p id="case-delete-error" class="case-message case-error" role="alert" hidden></p>
+              <div class="case-actions">
+                <button type="submit" class="btn btn-danger-outline">Confirm deletion</button>
+                <button type="button" class="btn btn-secondary" id="case-delete-cancel">Cancel</button>
+              </div>
+            </form>
+          </section>
           <form id="case-form"></form>
           <div id="case-related"></div>
         </section>

@@ -4,6 +4,9 @@ window.createIncidentRegister = function createIncidentRegister({ api, esc, getA
   const get = id => document.getElementById(id);
   const apiBase = '/api/incidents';
   const form = get('case-form');
+  const deleteForm = get('case-delete-form');
+  const deleteToggle = get('case-delete-toggle');
+  const deletePanel = get('case-removal');
   const filters = get('case-filters');
   const reportForm = get('case-report-form');
   const importForm = get('case-import-form');
@@ -192,6 +195,8 @@ window.createIncidentRegister = function createIncidentRegister({ api, esc, getA
     show('editor');
     const title = get('case-editor-title');
     title.textContent = item ? incidentLabel(item) : 'New INC';
+    setDeletePanel(false);
+    updateDeleteAction();
     form.innerHTML = sections.map(([title, keys]) => (
       `<fieldset class="case-fieldset" ${editable ? '' : 'disabled'}><legend>${title}</legend><div class="case-form-grid">${keys.map(key => field(key, item)).join('')}</div></fieldset>`
     )).join('') + (editable ? `
@@ -247,15 +252,6 @@ window.createIncidentRegister = function createIncidentRegister({ api, esc, getA
       ${data.legacy.length ? `<section class="case-block"><h3>Historical records</h3><ul>
         ${data.legacy.map(item => `<li>${caseButton(item)} · ${esc(item.date || 'Date unavailable')}${item.source_row ? ` · Workbook row ${item.source_row}` : ''}</li>`).join('')}
       </ul></section>` : ''}
-      ${editable ? `<details id="case-removal" class="case-block" ${getAdmin() ? '' : 'hidden'}>
-        <summary>Delete INC record</summary>
-        <p class="case-note">Removes this INC from the register and reports. Its linked Daily Log entries and audit history are retained.</p>
-        <form id="case-delete-form">
-          <label class="case-reason">Reason for deletion<textarea class="input" name="reason" required maxlength="2000" rows="3"></textarea></label>
-          <p id="case-delete-error" class="case-message case-error" role="alert" hidden></p>
-          <div class="case-actions"><button type="submit" class="btn btn-danger-outline">Delete ${esc(data.incident.inc)}</button></div>
-        </form>
-      </details>` : ''}
       </div>`;
   }
 
@@ -410,16 +406,34 @@ window.createIncidentRegister = function createIncidentRegister({ api, esc, getA
     }, event.submitter);
   }
 
+  function setDeletePanel(open) {
+    deletePanel.hidden = !open;
+    deleteToggle.setAttribute('aria-expanded', String(open));
+    if (open) {
+      get('case-delete-number').textContent = detail.incident.inc;
+      deleteForm.elements.reason.focus();
+    } else {
+      deleteForm.reset();
+      announce('', 'case-delete-error');
+    }
+  }
+
+  function updateDeleteAction() {
+    const item = detail?.incident;
+    const available = getAdmin() && item && !item.historical && !item.removed && detail.sync?.state !== 'pending';
+    deleteToggle.hidden = !available;
+    if (!available) setDeletePanel(false);
+  }
+
   function updateAdmin() {
     const unlocked = getAdmin();
     get('case-import-locked').hidden = unlocked;
     importForm.hidden = !unlocked;
     if (!unlocked) get('case-import-result').replaceChildren();
     nav.find(button => button.dataset.caseTab === 'removed').hidden = !unlocked;
-    for (const id of ['case-number-correction', 'case-removal']) {
-      const section = get(id);
-      if (section) section.hidden = !unlocked;
-    }
+    const correction = get('case-number-correction');
+    if (correction) correction.hidden = !unlocked;
+    updateDeleteAction();
     if (!unlocked && detail?.incident.removed) {
       detail = null;
       form.replaceChildren();
@@ -502,20 +516,24 @@ window.createIncidentRegister = function createIncidentRegister({ api, esc, getA
       toast(obId ? 'OB linked to case.' : 'OB link removed.', 'success');
     }, trigger, 'case-ob-error');
   });
+  deleteToggle.addEventListener('click', () => setDeletePanel(deletePanel.hidden));
+  get('case-delete-cancel').addEventListener('click', () => {
+    setDeletePanel(false);
+    deleteToggle.focus();
+  });
+  deleteForm.addEventListener('submit', event => {
+    event.preventDefault();
+    void action(async () => {
+      const item = detail.incident;
+      const reason = deleteForm.elements.reason.value.trim();
+      if (!reason) throw new Error('Enter a reason for deletion.');
+      const result = await post(casePath(item.key), { reason, revision: item.revision }, 'DELETE');
+      if (activePanel === 'editor' && detail?.incident.key === item.key) renderEditor(result);
+      await loadMeta();
+      toast('INC deleted. Audit history retained.', 'success');
+    }, event.submitter, 'case-delete-error');
+  });
   get('case-related').addEventListener('submit', event => {
-    if (event.target.id === 'case-delete-form') {
-      event.preventDefault();
-      void action(async () => {
-        const item = detail.incident;
-        const reason = new FormData(event.target).get('reason').trim();
-        if (!reason) throw new Error('Enter a reason for deletion.');
-        const result = await post(casePath(item.key), { reason, revision: item.revision }, 'DELETE');
-        renderEditor(result);
-        await loadMeta();
-        toast('INC deleted. Audit history retained.', 'success');
-      }, event.submitter, 'case-delete-error');
-      return;
-    }
     if (event.target.id === 'case-number-form') {
       event.preventDefault();
       void action(async () => {
