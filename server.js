@@ -150,7 +150,6 @@ function openAndInitDb() {
       ['platform_title', 'CSOC - Security Daily Log 2026'],
       ['ob_prefix', '2026/CSOC/'],
       ['next_ob_seq', '1'],
-      ['session_timer_minutes', '10'],
       ['source_workbook', 'Awaiting Excel Upload (.xlsm)'],
     ];
     for (const [k, v] of defaults) insSet.run(k, v);
@@ -713,7 +712,6 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, {
           platform_title: getSetting('platform_title', 'CSOC - Security Daily Log 2026'),
           source_workbook: getSetting('source_workbook', 'CSOC_-_Security_Daily_Log_2026.xlsm'),
-          session_timer_minutes: Number(getSetting('session_timer_minutes', '10')),
           next_ob_preview: previewNextObNumber(),
           sites: [...new Set([...SITES, ...db.prepare('SELECT DISTINCT site FROM log_entries ORDER BY site').all().map(row => row.site)])],
           categories: CATEGORIES,

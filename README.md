@@ -7,7 +7,7 @@ Full-stack Central Security Operations Center (CSOC) daily log platform replacin
 - **VP / SDM Admin Unlock**: Replaces VBA `UnprotectWorkbook`. Historical edits, deletions, and workbook imports require the configured VP / SDM password and an audit record.
 - **One-Click Quick Patrols**: Live Start / Finish tracker for standard CSOC CCTV Live Patrols, SLA Live & Recording Checks, and System Checks.
 - **FTS5 Full-Text Search & Classification**: Instant search across OB numbers, descriptions, ServiceNow `INC...` tickets, `補錄` retroactive entries, sites, normalized operators, and Excel data-quality anomalies.
-- **Day / Night Shift Mode & 10-Min Session Timer**: Dual light/dark control-room UI plus the 10-minute session timer migrated from Excel `TakeABreakAndTimer`.
+- **Day / Night Shift Mode**: Light and dark views for the control room.
 - **Excel & CSV Export**: Exports filtered or full logs as UTF-8 CSV or CSOC-formatted `.xls` preserving red `補錄` styling.
 - **Incident Register**: Tracks CSOC incident cases and links related OB entries. Provides overdue views, INC/PRB lookup, and year-based all-site and site-by-site reports.
 
@@ -20,6 +20,8 @@ Full-stack Central Security Operations Center (CSOC) daily log platform replacin
 The register uses `csoc_incidents.db` beside the Daily Log database. Keep both files on the persistent volume. The existing Daily Log import replaces its own database. Linked incidents retain a snapshot of each confirmed OB entry.
 
 Use the INC number to open and update a registered incident. Each new registration creates one locked Daily Log OB. A VP / SDM operator can correct the number with a reason. The register retains the previous number for lookup, and linked live OB entries show the corrected reference alongside their original description. Historical duplicates and rows with unrecognized or missing numbers are available under **History**.
+
+In an unlocked VP / SDM session, open an INC and choose **Delete INC record**. A deletion reason is required. The INC is removed from operational views and reports, while its number, audit history and linked OB entries are preserved. Administrators can review the record under **Deleted INCs**.
 
 Case changes, including eF1 PO updates, are recorded under the selected on-duty operator. ServiceNow references are checked against the local register. Reports use the incident date in Hong Kong and show the register's current case statuses. The overdue list includes In Progress and On Hold. The report's active counts also include Mitigated. The site closure rate groups Resolved, Transfer, and Cancel.
 

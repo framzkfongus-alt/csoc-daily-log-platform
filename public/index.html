@@ -67,18 +67,6 @@
         </div>
       </div>
 
-      <div class="sidebar-section timer-box" id="timer-box">
-        <div class="timer-header">
-          <span class="sidebar-label">10-Min Session Timer</span>
-          <span class="mono-timer" id="session-timer-display">10:00</span>
-        </div>
-        <div class="timer-sub">Migrated from Excel Auto-Close macro</div>
-        <div class="timer-controls">
-          <button type="button" class="btn-xs" id="btn-timer-toggle">Start Break</button>
-          <button type="button" class="btn-xs btn-xs-ghost" id="btn-timer-reset">Reset</button>
-        </div>
-      </div>
-
       <div class="sidebar-footer">
         <button type="button" class="btn-theme-toggle" id="btn-theme-toggle" title="Toggle Day / Night Shift Theme">
           <span id="theme-icon" aria-hidden="true">&#9790;</span>
@@ -395,6 +383,7 @@
           <button type="button" class="btn btn-ghost" data-case-tab="cases" aria-pressed="true">All cases</button>
           <button type="button" class="btn btn-ghost" data-case-tab="overdue" aria-pressed="false">Overdue</button>
           <button type="button" class="btn btn-ghost" data-case-tab="history" aria-pressed="false">History</button>
+          <button type="button" class="btn btn-ghost" data-case-tab="removed" aria-pressed="false" hidden>Deleted INCs</button>
           <button type="button" class="btn btn-ghost" data-case-tab="reports" aria-pressed="false">Reports</button>
           <button type="button" class="btn btn-ghost" data-case-tab="lookup" aria-pressed="false">INC / PRB lookup</button>
           <button type="button" class="btn btn-ghost" data-case-tab="import" aria-pressed="false">Workbook import</button>
@@ -583,10 +572,6 @@
               <li>
                 <strong>VP / SDM Password Unlock</strong>
                 <span>Replaces VBA <code>UnprotectWorkbook</code>. Historical edits and deletions require VP / SDM unlock and an audit reason.</span>
-              </li>
-              <li>
-                <strong>Multi-User Concurrency + 10-Min Timer</strong>
-                <span>Eliminates Excel network file-locking on <code>H:\facility_magt\Security Team\CSOC\</code> while retaining the 10-minute session/break countdown timer from <code>TakeABreakAndTimer</code>.</span>
               </li>
             </ul>
             <div class="governance-actions">

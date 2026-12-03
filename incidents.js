@@ -229,6 +229,15 @@ function createIncidentRoutes(filename, dependencies) {
   if (!db.prepare('PRAGMA table_info(incident_ob_links)').all().some(column => column.name === 'automatic')) {
     db.exec('ALTER TABLE incident_ob_links ADD COLUMN automatic INTEGER NOT NULL DEFAULT 0');
   }
+  if (!db.prepare('PRAGMA table_info(incidents)').all().some(column => column.name === 'removed_at')) {
+    db.exec('ALTER TABLE incidents ADD COLUMN removed_at TEXT');
+  }
+  // Keep removed records and their historical rows for audit without counting them as active data.
+  const visibleIncident = `i.removed_at IS NULL AND NOT EXISTS (
+    SELECT 1 FROM incident_numbers n JOIN incidents owner ON owner.id = n.case_id
+    WHERE n.number = upper(trim(i.inc)) AND owner.removed_at IS NOT NULL
+  )`;
+  const findRemoved = db.prepare(`SELECT 1 FROM incidents i WHERE i.id = ? AND NOT (${visibleIncident})`);
   const insert = db.prepare(`INSERT INTO incidents(${stored.join(', ')})
     VALUES (${stored.map(() => '?').join(', ')})`);
   const findCase = db.prepare('SELECT * FROM incidents WHERE id = ?');
@@ -284,7 +293,7 @@ function createIncidentRoutes(filename, dependencies) {
     const normalized = normalizeInc(item.inc);
     const days = age(item.date);
     return { ...item, inc: primary || item.inc, key: primary || 'history/' + id,
-      historical: !primary, number_exception: !primary && !normalized, age_days: days,
+      historical: !primary, number_exception: !primary && !normalized, removed: Boolean(findRemoved.get(id)), age_days: days,
       overdue: inGroup(OVERDUE, item.status) && days !== null && days >= 7 };
   }
 
@@ -315,6 +324,7 @@ function createIncidentRoutes(filename, dependencies) {
     if (owner && owner.case_id !== id) {
       const original = existing(owner.case_id);
       const primary = primaryNumber.get(owner.case_id);
+      if (original.removed_at) fail(409, 'This INC number belongs to a deleted record and remains reserved.');
       const matches = primary ? [present(original)] : [];
       fail(409, 'This INC number is already registered or reserved for a correction.', { code: 'DUPLICATE_INC', matches });
     }
@@ -378,6 +388,7 @@ function createIncidentRoutes(filename, dependencies) {
   }
 
   function assertIdle(id) {
+    if (findRemoved.get(id)) fail(410, 'This incident has been deleted from the register.');
     if (pending.get(id)) fail(409, 'This incident is syncing with the Daily Log. Refresh the record before making changes.');
   }
 
@@ -443,7 +454,9 @@ function createIncidentRoutes(filename, dependencies) {
 
   function list(params) {
     const primary = 'EXISTS (SELECT 1 FROM incident_numbers n WHERE n.case_id = i.id AND n.is_primary = 1)';
-    const sql = [params.get('history') === '1' ? 'NOT ' + primary : primary];
+    const removed = params.get('removed') === '1';
+    const sql = [!removed && params.get('history') === '1' ? 'NOT ' + primary : primary,
+      removed ? 'i.removed_at IS NOT NULL' : visibleIncident];
     const args = [];
     const q = params.get('q')?.trim();
     if (q) {
@@ -473,7 +486,7 @@ function createIncidentRoutes(filename, dependencies) {
     const pages = Math.max(1, Math.ceil(total / pageSize));
     const page = Math.min(pages, Math.max(1, Math.floor(Number(params.get('page'))) || 1));
     const order = params.get('sort') === 'oldest' ? 'ASC' : 'DESC';
-    const rows = db.prepare(`SELECT id, ${columns}, source_row, revision
+    const rows = db.prepare(`SELECT id, ${columns}, source_row, revision, removed_at
       FROM incidents i${where} ORDER BY date ${order}, id ${order} LIMIT ? OFFSET ?`)
       .all(...args, pageSize, (page - 1) * pageSize);
     return { rows: rows.map(present), total, page, pages };
@@ -590,6 +603,7 @@ function createIncidentRoutes(filename, dependencies) {
     if (!reason || reason.length > 2000) fail(400, 'Enter a correction reason of up to 2,000 characters.');
     transaction(() => {
       const row = existing(id);
+      if (findRemoved.get(id)) fail(410, 'This incident has been deleted from the register.');
       const primary = primaryNumber.get(id)?.number;
       if (primary === number) return;
       const current = pending.get(id);
@@ -607,6 +621,24 @@ function createIncidentRoutes(filename, dependencies) {
     if (error) fail(409, error);
   }
 
+  function removeIncident(req, body, id) {
+    const session = admin(req, 'Unlock VP / SDM mode to delete an INC record.');
+    const reason = typeof body?.reason === 'string' ? body.reason.trim() : '';
+    if (!reason || reason.length > 2000) fail(400, 'Enter a deletion reason of up to 2,000 characters.');
+    transaction(() => {
+      const row = existing(id);
+      if (row.removed_at) return;
+      assertIdle(id);
+      if (body.revision !== row.revision) fail(409, 'This incident changed. Open the latest record before deleting it.');
+      const timestamp = new Date().toISOString();
+      db.prepare('UPDATE incidents SET removed_at = ?, updated_at = ?, revision = revision + 1 WHERE id = ?')
+        .run(timestamp, timestamp, id);
+      audit(id, `${session.actor} (VP/SDM Admin)`, 'INC_REMOVED', reason,
+        newValues(row), { inc: primaryNumber.get(id).number, removed_at: timestamp }, timestamp);
+    });
+    return details(id);
+  }
+
   transaction(() => registerHistoricalNumbers(db.prepare('SELECT id, inc, last_update, date, time, source_row FROM incidents').all()));
   resumeOperations();
   setInterval(resumeOperations, 5000).unref();
@@ -617,21 +649,26 @@ function createIncidentRoutes(filename, dependencies) {
     const method = req.method;
     const respond = (value, status = 200) => sendJson(res, status, value);
     try {
-      if (method === 'GET' && route === '') return respond(list(url.searchParams));
+      if (method === 'GET' && route === '') {
+        if (url.searchParams.get('removed') === '1') admin(req, 'Unlock VP / SDM mode to view deleted INC records.');
+        return respond(list(url.searchParams));
+      }
       if (method === 'GET' && route === '/meta') {
         const options = {};
         for (const [key, choices] of Object.entries(OPTIONS)) {
-          const legacy = db.prepare(`SELECT DISTINCT ${key} AS value FROM incidents WHERE trim(${key}) <> '' ORDER BY ${key}`).all();
+          const legacy = db.prepare(`SELECT DISTINCT ${key} AS value FROM incidents i
+            WHERE trim(${key}) <> '' AND ${visibleIncident} ORDER BY ${key}`).all();
           options[key] = [...choices];
           for (const { value } of legacy) if (!inGroup(options[key], value)) options[key].push(value);
         }
         return respond({ fields: FIELDS, options, new_options: OPTIONS, today: today(),
-          total: db.prepare('SELECT COUNT(*) AS n FROM incident_numbers WHERE is_primary = 1').get().n });
+          total: db.prepare(`SELECT COUNT(*) AS n FROM incident_numbers n JOIN incidents i ON i.id = n.case_id
+            WHERE n.is_primary = 1 AND i.removed_at IS NULL`).get().n });
       }
       if (method === 'GET' && route === '/report') {
         const year = url.searchParams.get('year') || today().slice(0, 4);
         if (!/^\d{4}$/.test(year)) fail(400, 'Enter a four-digit reporting year.');
-        return respond(report(db.prepare(`SELECT ${columns} FROM incidents`).all(), year, today()));
+        return respond(report(db.prepare(`SELECT ${columns} FROM incidents i WHERE ${visibleIncident}`).all(), year, today()));
       }
       if (method === 'POST' && route === '/lookup') {
         const body = await readBody(req);
@@ -641,7 +678,8 @@ function createIncidentRoutes(filename, dependencies) {
         return respond({ results: refs.map(ref => {
           const owner = findNumber.get(ref);
           const primary = owner ? [existing(owner.case_id)] : [];
-          const rows = new Map([...primary, ...findInc.all(ref), ...findPrb.all(ref)].map(row => [row.id, present(row)]));
+          const rows = new Map([...primary, ...findInc.all(ref), ...findPrb.all(ref)]
+            .filter(row => !findRemoved.get(row.id)).map(row => [row.id, present(row)]));
           return { reference: ref, cases: [...rows.values()] };
         }) });
       }
@@ -672,6 +710,10 @@ function createIncidentRoutes(filename, dependencies) {
       const id = isHistory ? Number(match[1].slice(8)) : findNumber.get(match[1].toUpperCase())?.case_id;
       if (!id) fail(404, 'No incident found for this INC number.');
       const subroute = match[2]?.toLowerCase();
+      if (method === 'DELETE' && !subroute && !isHistory) return respond(removeIncident(req, await readBody(req), id));
+      if (findRemoved.get(id) && !(method === 'GET' && !subroute && getAdminSession(req))) {
+        fail(410, 'This incident has been deleted from the register.');
+      }
       if (method === 'GET' && !subroute) return respond(details(id));
       if (method === 'POST' && subroute === 'number' && !match[3]) {
         startCorrection(req, await readBody(req), id);

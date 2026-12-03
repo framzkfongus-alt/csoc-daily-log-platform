@@ -345,7 +345,6 @@ def import_xlsm(xlsm_path: str, db_path: str):
     settings = [
         ('platform_title', 'CSOC - Security Daily Log 2026'),
         ('ob_prefix', '2026/CSOC/'),
-        ('session_timer_minutes', '10'),
         ('source_workbook', os.path.basename(xlsm_path)),
         ('imported_at', now_iso),
     ]

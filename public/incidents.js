@@ -10,7 +10,7 @@ window.createIncidentRegister = function createIncidentRegister({ api, esc, getA
   const lookupForm = get('case-lookup-form');
   const nav = [...document.querySelectorAll('[data-case-tab]')];
   const panels = {
-    cases: 'case-table-panel', overdue: 'case-table-panel', history: 'case-table-panel', reports: 'case-report-panel',
+    cases: 'case-table-panel', overdue: 'case-table-panel', history: 'case-table-panel', removed: 'case-table-panel', reports: 'case-report-panel',
     lookup: 'case-lookup-panel', import: 'case-import-panel', alerts: 'case-alerts-panel',
     editor: 'case-editor',
   };
@@ -34,6 +34,7 @@ window.createIncidentRegister = function createIncidentRegister({ api, esc, getA
   let reportData;
   let requestNumber = 0;
   let lookupRequest = 0;
+  const listTabs = ['cases', 'overdue', 'history', 'removed'];
 
   function announce(message = '', target = 'case-error') {
     const error = get(target);
@@ -120,11 +121,12 @@ window.createIncidentRegister = function createIncidentRegister({ api, esc, getA
     const query = new URLSearchParams(new FormData(filters));
     if (tab !== 'overdue') query.delete('overdue');
     if (tab === 'history') query.set('history', '1');
+    if (tab === 'removed') query.set('removed', '1');
     query.set('page', page);
     get('case-list').innerHTML = '<p class="case-message">Loading cases…</p>';
     get('case-pager').hidden = true;
     const result = await api(apiBase + '?' + query);
-    if (number !== requestNumber || !['cases', 'overdue', 'history'].includes(activePanel)) return;
+    if (number !== requestNumber || !listTabs.includes(activePanel)) return;
     page = result.page;
     const rows = result.rows.map(item => [
       caseButton(item) + (item.number_exception ? ' <span class="case-flag">Needs INC</span>' : ''),
@@ -153,7 +155,7 @@ window.createIncidentRegister = function createIncidentRegister({ api, esc, getA
     show(next);
     get('case-age-filter').hidden = next !== 'overdue';
     get('case-table-note').hidden = next !== 'overdue';
-    if (['cases', 'overdue', 'history'].includes(next)) await loadList();
+    if (listTabs.includes(next)) await loadList();
     if (next === 'reports') await loadReport();
     if (next === 'alerts') await loadAlerts();
     if (next === 'import') updateAdmin();
@@ -186,7 +188,7 @@ window.createIncidentRegister = function createIncidentRegister({ api, esc, getA
   function renderEditor(next) {
     detail = next;
     const item = next?.incident;
-    const editable = !item?.historical && next?.sync?.state !== 'pending';
+    const editable = !item?.historical && !item?.removed && next?.sync?.state !== 'pending';
     show('editor');
     const title = get('case-editor-title');
     title.textContent = item ? incidentLabel(item) : 'New INC';
@@ -208,11 +210,12 @@ window.createIncidentRegister = function createIncidentRegister({ api, esc, getA
   }
 
   function related(data) {
-    const editable = !data.incident.historical && data.sync?.state !== 'pending';
+    const editable = !data.incident.historical && !data.incident.removed && data.sync?.state !== 'pending';
     const links = data.links.map(link => `<li>${describeEntry(link.entry)}
       ${editable && !link.automatic ? `<button type="button" class="btn btn-secondary btn-sm" data-unlink-ob="${link.id}">Remove link</button>` : ''}</li>`).join('');
-    const canCorrect = (!data.incident.historical || data.incident.number_exception) && data.sync?.state !== 'pending';
+    const canCorrect = !data.incident.removed && (!data.incident.historical || data.incident.number_exception) && data.sync?.state !== 'pending';
     return `<div class="case-related">
+      ${data.incident.removed ? '<p class="case-message" role="status">Deleted from the Incident Register. Audit history and linked OB entries are available below.</p>' : ''}
       ${data.sync?.state === 'pending' ? `<div class="case-message" role="status">Syncing with Daily Log.
         <button type="button" class="btn-text" data-open-case="${esc(data.incident.key)}">Refresh status</button></div>` : ''}
       ${data.sync?.state === 'failed' ? `<div class="case-message case-error" role="alert">${esc(data.sync.error)}</div>` : ''}
@@ -244,11 +247,20 @@ window.createIncidentRegister = function createIncidentRegister({ api, esc, getA
       ${data.legacy.length ? `<section class="case-block"><h3>Historical records</h3><ul>
         ${data.legacy.map(item => `<li>${caseButton(item)} · ${esc(item.date || 'Date unavailable')}${item.source_row ? ` · Workbook row ${item.source_row}` : ''}</li>`).join('')}
       </ul></section>` : ''}
+      ${editable ? `<details id="case-removal" class="case-block" ${getAdmin() ? '' : 'hidden'}>
+        <summary>Delete INC record</summary>
+        <p class="case-note">Removes this INC from the register and reports. Its linked Daily Log entries and audit history are retained.</p>
+        <form id="case-delete-form">
+          <label class="case-reason">Reason for deletion<textarea class="input" name="reason" required maxlength="2000" rows="3"></textarea></label>
+          <p id="case-delete-error" class="case-message case-error" role="alert" hidden></p>
+          <div class="case-actions"><button type="submit" class="btn btn-danger-outline">Delete ${esc(data.incident.inc)}</button></div>
+        </form>
+      </details>` : ''}
       </div>`;
   }
 
   function historyItem(change) {
-    const actionNames = { CREATE: 'INC created', UPDATE: 'Case updated', IMPORT: 'Workbook import', LINK_OB: 'OB linked', UNLINK_OB: 'OB link removed', INC_CORRECTED: 'INC number corrected' };
+    const actionNames = { CREATE: 'INC created', UPDATE: 'Case updated', IMPORT: 'Workbook import', LINK_OB: 'OB linked', UNLINK_OB: 'OB link removed', INC_CORRECTED: 'INC number corrected', INC_REMOVED: 'INC deleted' };
     const changes = change.action === 'UPDATE'
       ? meta.fields.filter(([key]) => change.before[key] !== change.after[key]).map(([key, label]) => (
         `<li><strong>${esc(label)}</strong> ${esc(change.before[key] || '—')} → ${esc(change.after[key] || '—')}</li>`
@@ -399,11 +411,22 @@ window.createIncidentRegister = function createIncidentRegister({ api, esc, getA
   }
 
   function updateAdmin() {
-    get('case-import-locked').hidden = getAdmin();
-    importForm.hidden = !getAdmin();
-    if (!getAdmin()) get('case-import-result').replaceChildren();
-    const correction = get('case-number-correction');
-    if (correction) correction.hidden = !getAdmin();
+    const unlocked = getAdmin();
+    get('case-import-locked').hidden = unlocked;
+    importForm.hidden = !unlocked;
+    if (!unlocked) get('case-import-result').replaceChildren();
+    nav.find(button => button.dataset.caseTab === 'removed').hidden = !unlocked;
+    for (const id of ['case-number-correction', 'case-removal']) {
+      const section = get(id);
+      if (section) section.hidden = !unlocked;
+    }
+    if (!unlocked && detail?.incident.removed) {
+      detail = null;
+      form.replaceChildren();
+      get('case-related').replaceChildren();
+      if (activePanel === 'editor') void action(() => selectTab('cases'));
+    }
+    if (!unlocked && tab === 'removed') void action(() => selectTab('cases'));
   }
 
   async function preview(event) {
@@ -480,6 +503,19 @@ window.createIncidentRegister = function createIncidentRegister({ api, esc, getA
     }, trigger, 'case-ob-error');
   });
   get('case-related').addEventListener('submit', event => {
+    if (event.target.id === 'case-delete-form') {
+      event.preventDefault();
+      void action(async () => {
+        const item = detail.incident;
+        const reason = new FormData(event.target).get('reason').trim();
+        if (!reason) throw new Error('Enter a reason for deletion.');
+        const result = await post(casePath(item.key), { reason, revision: item.revision }, 'DELETE');
+        renderEditor(result);
+        await loadMeta();
+        toast('INC deleted. Audit history retained.', 'success');
+      }, event.submitter, 'case-delete-error');
+      return;
+    }
     if (event.target.id === 'case-number-form') {
       event.preventDefault();
       void action(async () => {
@@ -523,8 +559,13 @@ window.createIncidentRegister = function createIncidentRegister({ api, esc, getA
   return {
     open: key => action(async () => {
       await loadMeta();
-      if (key) await openCase(key);
-      else await selectTab(tab);
+      if (!key) return selectTab(tab);
+      try {
+        await openCase(key);
+      } catch (error) {
+        await selectTab('cases');
+        throw error;
+      }
     }),
     updateAdmin,
     updateOperator: () => {

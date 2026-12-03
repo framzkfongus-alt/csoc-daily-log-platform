@@ -30,10 +30,6 @@
     },
     activePatrols: [],
     analytics: null,
-    // 10-Min VBA-migrated session/break timer
-    timerSeconds: 600,
-    timerRunning: false,
-    timerInterval: null,
   };
 
   // Standard CSOC Patrol & SLA Check Roster derived from the 2026 Excel dataset
@@ -176,52 +172,6 @@
     });
   }
 
-  // ==================== 10-MINUTE SESSION TIMER ====================
-  function renderTimer() {
-    const mins = Math.floor(state.timerSeconds / 60);
-    const secs = state.timerSeconds % 60;
-    $('session-timer-display').textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-    $('btn-timer-toggle').textContent = state.timerRunning ? 'Stop Timer' : 'Start Break';
-    $('timer-box').classList.toggle('timer-warning', state.timerRunning && state.timerSeconds <= 120);
-  }
-
-  function toggleTimer() {
-    if (state.timerRunning) {
-      clearInterval(state.timerInterval);
-      state.timerRunning = false;
-      toast('10-Minute timer stopped. You can continue working.', 'info');
-    } else {
-      if (state.timerSeconds <= 0) state.timerSeconds = 600;
-      state.timerRunning = true;
-      toast('10-Minute session timer started (replaces Excel TakeABreakAndTimer).', 'warn');
-      state.timerInterval = setInterval(() => {
-        state.timerSeconds -= 1;
-        renderTimer();
-        if (state.timerSeconds === 60) {
-          toast('1 minute remaining on session timer — save any drafts!', 'warn');
-        }
-        if (state.timerSeconds <= 0) {
-          clearInterval(state.timerInterval);
-          state.timerRunning = false;
-          renderTimer();
-          if (state.adminToken) {
-            relockAdmin('Session timer expired — VP / SDM Admin mode auto-relocked.');
-          } else {
-            toast('10-Minute break timer finished. Daily log remains safely synced.', 'success');
-          }
-        }
-      }, 1000);
-    }
-    renderTimer();
-  }
-
-  function resetTimer() {
-    clearInterval(state.timerInterval);
-    state.timerRunning = false;
-    state.timerSeconds = 600;
-    renderTimer();
-  }
-
   // ==================== ADMIN PROTECTION STATE ====================
   function updateAdminUI() {
     const unlocked = Boolean(state.adminToken);
@@ -246,12 +196,12 @@
     if (notify) toast('Log re-locked to Append-Only protection.', 'success');
   }
 
-  async function relockAdmin(customMsg) {
+  async function relockAdmin() {
     try {
       await api('/api/admin/lock', { method: 'POST', body: '{}' });
     } catch { /* ignore */ }
     clearAdminSession(false);
-    toast(customMsg || 'Save & Re-Lock complete — historical entries are protected.', 'success');
+    toast('Save & Re-Lock complete — historical entries are protected.', 'success');
     if (state.view === 'audit') loadAuditView();
   }
 
@@ -982,10 +932,6 @@
       applyTheme(state.theme === 'dark' ? 'light' : 'dark');
     });
 
-    // 10-Min Timer
-    $('btn-timer-toggle').addEventListener('click', toggleTimer);
-    $('btn-timer-reset').addEventListener('click', resetTimer);
-
     // VP / SDM Unlock & Re-Lock buttons
     $('btn-admin-unlock').addEventListener('click', () => {
       if (state.adminToken) {
@@ -1398,7 +1344,6 @@
   // ==================== INIT ====================
   async function init() {
     applyTheme(state.theme);
-    renderTimer();
     tickClock();
     setInterval(tickClock, 1000);
     bindEvents();
